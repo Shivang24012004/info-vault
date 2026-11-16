@@ -1,0 +1,54 @@
+<section class="flex flex-col gap-6">
+  <header class="flex flex-wrap items-start justify-between gap-4">
+    <div>
+      <h1 class="font-display text-3xl font-semibold tracking-tight text-ink">Documents</h1>
+      <p class="mt-2 text-ink-muted">Files you can open in this workspace.</p>
+    </div>
+
+    @if (canUploadDocuments()) {
+      <button
+        type="button"
+        class="rounded-lg bg-accent px-4 py-2.5 text-sm font-semibold text-white hover:bg-accent-hover"
+        (click)="onUploadClick()"
+      >
+        Upload
+      </button>
+    }
+  </header>
+
+  <app-paginated-list-view
+    [items]="documents()"
+    [itemTemplate]="documentRow"
+    [page]="page()"
+    [pageSize]="pageSize"
+    [loading]="loading()"
+    [error]="error()"
+    [isClickable]="true"
+    [openNewTab]="true"
+    [route]="documentRoute"
+    emptyMessage="No documents yet."
+    loadingMessage="Loading documents..."
+    (pageChange)="onPageChange($event)"
+  />
+
+  <ng-template #documentRow let-document>
+    <div class="flex items-start justify-between gap-4">
+      <div class="min-w-0">
+        <p class="truncate font-medium text-ink">{{ document.name }}</p>
+        <p class="mt-1 text-sm text-ink-muted">
+          {{ document.source_type }} · {{ formatSize(document.size) }}
+        </p>
+      </div>
+      <time class="shrink-0 text-sm text-ink-muted">
+        {{ document.created_at | date: 'd MMM y' }}
+      </time>
+    </div>
+  </ng-template>
+</section>
+
+@if (uploadOpen()) {
+  <app-upload-document-modal
+    (closed)="onUploadClosed()"
+    (uploaded)="onUploaded($event)"
+  />
+}

@@ -1,0 +1,9 @@
+node_modules/
+.angular/
+dist/
+.git/
+.vscode/
+*.md
+.gitignore
+.prettierrc
+.editorconfig

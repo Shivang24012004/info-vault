@@ -1,0 +1,52 @@
+<section class="flex min-h-screen flex-col items-center justify-center bg-paper px-4 py-10">
+  <div class="mb-5 font-display text-2xl font-semibold tracking-tight text-ink">
+    InfoVault
+  </div>
+
+  <div class="w-full max-w-xl rounded-xl border border-line bg-white p-6 sm:p-7">
+    <header class="mb-6">
+      <p class="mb-2 text-xs font-medium uppercase tracking-wide text-ink-muted">
+        Step {{ step() }} of 2
+      </p>
+      <h1 class="font-display text-3xl font-semibold tracking-tight text-ink">
+        @if (step() === 1) {
+          Workspace details
+        } @else {
+          Administrator
+        }
+      </h1>
+      <p class="mt-2 text-ink-muted leading-snug">
+        @if (step() === 1) {
+          Set up a private vault for your organization.
+        } @else {
+          You will be the first administrator for this workspace.
+        }
+      </p>
+    </header>
+
+    @if (step() === 1) {
+      <app-tenant-step [form]="tenantForm" (next)="goToAdminStep()" />
+    } @else {
+      <app-admin-step
+        [form]="adminForm"
+        [submitting]="submitting()"
+        (back)="goToTenantStep()"
+        (submitForm)="submit()"
+      />
+    }
+
+    @if (errorMessage()) {
+      <p
+        class="mt-4 rounded-lg bg-danger/10 px-3.5 py-3 text-sm text-danger"
+        role="alert"
+      >
+        {{ errorMessage() }}
+      </p>
+    }
+  </div>
+
+  <p class="mt-5 text-[0.9375rem] text-ink-muted">
+    Already have a workspace? Open
+    <span class="font-mono text-sm text-ink">/t/&lt;workspace-id&gt;/sign-in</span>
+  </p>
+</section>

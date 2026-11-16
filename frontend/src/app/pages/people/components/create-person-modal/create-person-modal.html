@@ -1,0 +1,117 @@
+<div
+  class="fixed inset-0 z-50 flex items-center justify-center bg-ink/40 px-4"
+  (click)="onBackdropClick($event)"
+  role="presentation"
+>
+  <div
+    class="w-full max-w-lg rounded-xl border border-line bg-white p-6 shadow-lg"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="create-person-title"
+    (click)="$event.stopPropagation()"
+  >
+    <header class="mb-5">
+      <h2 id="create-person-title" class="font-display text-2xl font-semibold tracking-tight text-ink">
+        Add person
+      </h2>
+      <p class="mt-1 text-sm text-ink-muted">
+        Invite someone with a temporary password and the workspace ID.
+      </p>
+    </header>
+
+    <form class="flex flex-col gap-5" [formGroup]="form" (ngSubmit)="submit()">
+      <div class="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+        <label class="flex flex-col gap-1.5">
+          <span class="text-sm font-medium text-ink">First name</span>
+          <input
+            type="text"
+            formControlName="first_name"
+            autocomplete="given-name"
+            class="w-full rounded-lg border border-line bg-white px-3.5 py-2.5 text-ink outline-none focus:border-accent focus:ring-2 focus:ring-accent/30 disabled:opacity-60"
+            [disabled]="submitting()"
+          />
+          @if (form.controls.first_name.touched && form.controls.first_name.invalid) {
+            <span class="text-sm text-danger">First name is required.</span>
+          }
+        </label>
+
+        <label class="flex flex-col gap-1.5">
+          <span class="text-sm font-medium text-ink">Last name</span>
+          <input
+            type="text"
+            formControlName="last_name"
+            autocomplete="family-name"
+            class="w-full rounded-lg border border-line bg-white px-3.5 py-2.5 text-ink outline-none focus:border-accent focus:ring-2 focus:ring-accent/30 disabled:opacity-60"
+            [disabled]="submitting()"
+          />
+          @if (form.controls.last_name.touched && form.controls.last_name.invalid) {
+            <span class="text-sm text-danger">Last name is required.</span>
+          }
+        </label>
+      </div>
+
+      <label class="flex flex-col gap-1.5">
+        <span class="text-sm font-medium text-ink">Work email</span>
+        <input
+          type="email"
+          formControlName="email"
+          autocomplete="email"
+          class="w-full rounded-lg border border-line bg-white px-3.5 py-2.5 text-ink outline-none focus:border-accent focus:ring-2 focus:ring-accent/30 disabled:opacity-60"
+          [disabled]="submitting()"
+        />
+        @if (form.controls.email.touched && form.controls.email.invalid) {
+          <span class="text-sm text-danger">Enter a valid email address.</span>
+        }
+      </label>
+
+      <label class="flex flex-col gap-1.5">
+        <span class="text-sm font-medium text-ink">Temporary password</span>
+        <div class="grid grid-cols-[1fr_auto] items-center gap-2">
+          <input
+            [type]="showPassword() ? 'text' : 'password'"
+            formControlName="password"
+            autocomplete="new-password"
+            class="w-full rounded-lg border border-line bg-white px-3.5 py-2.5 text-ink outline-none focus:border-accent focus:ring-2 focus:ring-accent/30 disabled:opacity-60"
+            [disabled]="submitting()"
+          />
+          <button
+            type="button"
+            class="rounded-lg border border-line px-3.5 py-2.5 font-medium text-ink-muted"
+            (click)="showPassword.set(!showPassword())"
+            [disabled]="submitting()"
+          >
+            {{ showPassword() ? 'Hide' : 'Show' }}
+          </button>
+        </div>
+        <span class="text-sm text-ink-muted">At least 8 characters. Share it with the workspace ID.</span>
+        @if (form.controls.password.touched && form.controls.password.invalid) {
+          <span class="text-sm text-danger">Password must be at least 8 characters.</span>
+        }
+      </label>
+
+      @if (errorMessage()) {
+        <p class="rounded-lg bg-danger/10 px-3.5 py-3 text-sm text-danger" role="alert">
+          {{ errorMessage() }}
+        </p>
+      }
+
+      <div class="flex justify-end gap-3">
+        <button
+          type="button"
+          class="rounded-lg border border-line bg-white px-4 py-2.5 text-sm font-semibold text-ink hover:bg-neutral-50 disabled:opacity-60"
+          (click)="onCancel()"
+          [disabled]="submitting()"
+        >
+          Cancel
+        </button>
+        <button
+          type="submit"
+          class="rounded-lg bg-accent px-4 py-2.5 text-sm font-semibold text-white hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-65"
+          [disabled]="submitting()"
+        >
+          {{ submitting() ? 'Adding…' : 'Add person' }}
+        </button>
+      </div>
+    </form>
+  </div>
+</div>

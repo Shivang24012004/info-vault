@@ -1,0 +1,59 @@
+<form class="flex flex-col gap-5" [formGroup]="form()" (ngSubmit)="onContinue()">
+  <label class="flex flex-col gap-1.5">
+    <span class="text-sm font-medium text-ink">Display name</span>
+    <input
+      type="text"
+      formControlName="label"
+      placeholder="Northwind Legal"
+      autocomplete="organization"
+      class="w-full rounded-lg border border-line bg-white px-3.5 py-2.5 text-ink outline-none focus:border-accent focus:ring-2 focus:ring-accent/30"
+    />
+    <span class="text-sm text-ink-muted">Shown throughout the app.</span>
+    @if (form().controls['label'].touched && form().controls['label'].invalid) {
+      <span class="text-sm text-danger">Display name is required.</span>
+    }
+  </label>
+
+  <label class="flex flex-col gap-1.5">
+    <span class="text-sm font-medium text-ink">Workspace name</span>
+    <input
+      type="text"
+      formControlName="name"
+      placeholder="northwind"
+      autocomplete="off"
+      class="w-full rounded-lg border border-line bg-white px-3.5 py-2.5 text-ink outline-none focus:border-accent focus:ring-2 focus:ring-accent/30"
+    />
+    <span class="text-sm text-ink-muted">Short name. Letters, numbers, and hyphens.</span>
+    @if (form().controls['name'].touched && form().controls['name'].invalid) {
+      <span class="text-sm text-danger">
+        @if (form().controls['name'].errors?.['required']) {
+          Workspace name is required.
+        } @else {
+          Use letters, numbers, and hyphens only.
+        }
+      </span>
+    }
+  </label>
+
+  <label class="flex flex-col gap-1.5">
+    <span class="text-sm font-medium text-ink">Additional information</span>
+    <textarea
+      formControlName="preferenceJson"
+      rows="8"
+      spellcheck="false"
+      placeholder='{ "timezone": "Asia/Kolkata" }'
+      class="w-full resize-y rounded-lg border border-line bg-white px-3.5 py-2.5 font-mono text-sm leading-relaxed text-ink outline-none focus:border-accent focus:ring-2 focus:ring-accent/30"
+    ></textarea>
+    <span class="text-sm text-ink-muted">Optional JSON stored as tenant preference.</span>
+    @if (form().controls['preferenceJson'].touched && form().controls['preferenceJson'].invalid) {
+      <span class="text-sm text-danger">Enter valid JSON or leave this empty.</span>
+    }
+  </label>
+
+  <button
+    type="submit"
+    class="w-full rounded-lg bg-accent px-4 py-3 font-semibold text-white hover:bg-accent-hover"
+  >
+    Continue
+  </button>
+</form>

@@ -1,0 +1,90 @@
+@import url("https://fonts.googleapis.com/css2?family=Ubuntu:ital,wght@0,300;0,400;0,500;0,700;1,400&display=swap");
+@import "tailwindcss";
+
+@theme {
+  --color-paper: #ffffff;
+  --color-ink: #0a0a0a;
+  --color-ink-muted: #525252;
+  --color-line: #e5e5e5;
+  --color-accent: #2563eb;
+  --color-accent-hover: #1d4ed8;
+  --color-danger: #dc2626;
+  --font-sans: "Ubuntu", "Segoe UI", sans-serif;
+  --font-display: "Ubuntu", "Segoe UI", sans-serif;
+}
+
+@layer base {
+  html,
+  body {
+    @apply m-0 min-h-full;
+  }
+
+  body {
+    @apply bg-paper font-sans text-ink antialiased;
+  }
+}
+
+@layer components {
+  a.is-active {
+    @apply bg-accent/10 text-accent hover:bg-accent/15 hover:text-accent;
+  }
+
+  .assistant-markdown {
+    @apply text-sm leading-relaxed text-ink;
+  }
+
+  .assistant-markdown p {
+    @apply mb-2 last:mb-0;
+  }
+
+  .assistant-markdown strong {
+    @apply font-semibold text-ink;
+  }
+
+  .assistant-markdown em {
+    @apply italic;
+  }
+
+  .assistant-markdown ul {
+    @apply mb-2 list-disc space-y-1 pl-5 last:mb-0;
+  }
+
+  .assistant-markdown ol {
+    @apply mb-2 list-decimal space-y-1 pl-5 last:mb-0;
+  }
+
+  .assistant-markdown li {
+    @apply leading-relaxed;
+  }
+
+  .assistant-markdown code {
+    @apply rounded bg-white/80 px-1 py-0.5 font-mono text-[0.85em];
+  }
+
+  .assistant-markdown pre {
+    @apply mb-2 overflow-x-auto rounded-lg bg-white/80 p-3 last:mb-0;
+  }
+
+  .assistant-markdown pre code {
+    @apply bg-transparent p-0;
+  }
+
+  .assistant-markdown a {
+    @apply text-accent underline underline-offset-2;
+  }
+
+  .assistant-markdown h1,
+  .assistant-markdown h2,
+  .assistant-markdown h3 {
+    @apply mb-2 mt-3 font-semibold text-ink first:mt-0;
+  }
+
+  .assistant-markdown h1 {
+    @apply text-base;
+  }
+
+  .assistant-markdown h2,
+  .assistant-markdown h3 {
+    @apply text-sm;
+  }
+}

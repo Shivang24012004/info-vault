@@ -1,0 +1,103 @@
+<div
+  class="fixed inset-0 z-50 flex items-center justify-center bg-ink/40 px-4"
+  (click)="onBackdropClick($event)"
+  role="presentation"
+>
+  <div
+    class="w-full max-w-lg rounded-xl border border-line bg-white p-6 shadow-lg"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="upload-document-title"
+    (click)="$event.stopPropagation()"
+  >
+    <header class="mb-5">
+      <h2 id="upload-document-title" class="font-display text-2xl font-semibold tracking-tight text-ink">
+        Upload document
+      </h2>
+      <p class="mt-1 text-sm text-ink-muted">Choose one file and confirm its name.</p>
+    </header>
+
+    <form class="flex flex-col gap-5" [formGroup]="form" (ngSubmit)="submit()">
+      <input
+        #fileInput
+        type="file"
+        class="hidden"
+        (change)="onFileSelected($event)"
+        [disabled]="submitting()"
+      />
+
+      @if (!selectedFile()) {
+        <button
+          type="button"
+          class="flex min-h-36 w-full flex-col items-center justify-center rounded-xl border border-dashed border-line bg-neutral-50 px-4 py-8 text-center transition-colors"
+          [class.border-accent]="isDragging()"
+          [class.bg-accent/5]="isDragging()"
+          (click)="onBrowseClick()"
+          (dragover)="onDragOver($event)"
+          (dragleave)="onDragLeave($event)"
+          (drop)="onDrop($event)"
+          [disabled]="submitting()"
+        >
+          <span class="text-sm font-medium text-ink">Drop a file here, or browse</span>
+          <span class="mt-1 text-sm text-ink-muted">PDF, Word, or images</span>
+        </button>
+      } @else {
+        <div class="rounded-xl border border-line bg-neutral-50 px-4 py-3">
+          <div class="flex items-start justify-between gap-3">
+            <div class="min-w-0">
+              <p class="truncate text-sm font-medium text-ink">{{ selectedFile()!.name }}</p>
+              <p class="mt-1 text-xs text-ink-muted">
+                {{ (selectedFile()!.size / 1024).toFixed(1) }} KB
+              </p>
+            </div>
+            <button
+              type="button"
+              class="text-sm font-medium text-ink-muted hover:text-ink"
+              (click)="clearFile()"
+              [disabled]="submitting()"
+            >
+              Remove
+            </button>
+          </div>
+        </div>
+      }
+
+      <label class="flex flex-col gap-1.5">
+        <span class="text-sm font-medium text-ink">Document name</span>
+        <input
+          type="text"
+          formControlName="name"
+          class="w-full rounded-lg border border-line bg-white px-3.5 py-2.5 text-ink outline-none focus:border-accent focus:ring-2 focus:ring-accent/30 disabled:opacity-60"
+          [disabled]="submitting()"
+        />
+        @if (form.controls.name.touched && form.controls.name.invalid) {
+          <span class="text-sm text-danger">Document name is required.</span>
+        }
+      </label>
+
+      @if (errorMessage()) {
+        <p class="rounded-lg bg-danger/10 px-3.5 py-3 text-sm text-danger" role="alert">
+          {{ errorMessage() }}
+        </p>
+      }
+
+      <div class="flex justify-end gap-3">
+        <button
+          type="button"
+          class="rounded-lg border border-line bg-white px-4 py-2.5 text-sm font-semibold text-ink hover:bg-neutral-50 disabled:opacity-60"
+          (click)="onCancel()"
+          [disabled]="submitting()"
+        >
+          Cancel
+        </button>
+        <button
+          type="submit"
+          class="rounded-lg bg-accent px-4 py-2.5 text-sm font-semibold text-white hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-65"
+          [disabled]="submitting()"
+        >
+          {{ submitting() ? 'Uploading…' : 'Upload' }}
+        </button>
+      </div>
+    </form>
+  </div>
+</div>

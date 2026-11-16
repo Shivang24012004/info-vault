@@ -1,0 +1,51 @@
+<div class="paginated-list-view">
+  @if (loading) {
+    <p class="paginated-list-view__status">{{ loadingMessage }}</p>
+  } @else if (error) {
+    <p class="paginated-list-view__status paginated-list-view__status--error">{{ error }}</p>
+  } @else if (items.length === 0) {
+    <p class="paginated-list-view__status">{{ emptyMessage }}</p>
+  } @else {
+    <ul class="paginated-list-view__list">
+      @for (item of items; track $index) {
+        <li
+          class="paginated-list-view__item"
+          [class.paginated-list-view__item--clickable]="isClickable"
+          [attr.role]="isClickable ? 'link' : null"
+          [attr.tabindex]="isClickable ? 0 : null"
+          (click)="onItemClick(item)"
+          (keydown.enter)="onItemClick(item)"
+          (keydown.space)="$event.preventDefault(); onItemClick(item)"
+        >
+          <ng-container
+            *ngTemplateOutlet="itemTemplate; context: { $implicit: item }"
+          ></ng-container>
+        </li>
+      }
+    </ul>
+  }
+
+  @if (showPagination && !loading && !error) {
+    <div class="paginated-list-view__pagination">
+      <button
+        type="button"
+        class="paginated-list-view__button"
+        (click)="previousPage()"
+        [disabled]="!canGoPrevious"
+      >
+        Previous
+      </button>
+
+      <span class="paginated-list-view__page">Page {{ page }}</span>
+
+      <button
+        type="button"
+        class="paginated-list-view__button"
+        (click)="nextPage()"
+        [disabled]="!canGoNext"
+      >
+        Next
+      </button>
+    </div>
+  }
+</div>

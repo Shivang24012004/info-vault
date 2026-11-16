@@ -1,0 +1,86 @@
+services:
+  backend:
+    build: ./backend
+    container_name: info-vault-backend
+    depends_on:
+      postgres-server:
+        condition: service_healthy
+      llama-server:
+        condition: service_started
+    env_file:
+      - ./backend/.env
+    environment:
+      DATABASE_URL: postgresql+psycopg2://admin:admin@postgres-server:5432/info_vault
+      LLAMA_SERVER_URL: http://llama-server:8080
+      CHAT_SERVER_URL: http://llama-server:8080
+      FILE_DOWNLOAD_PATH: ./downloads
+    ports:
+      - "8000:8000"
+    volumes:
+      - backend-downloads:/app/downloads
+    networks:
+      - info-vault-network
+    restart: unless-stopped
+
+  postgres-server:
+    image: pgvector/pgvector:pg16
+    container_name: info-vault-postgres
+    environment:
+      POSTGRES_USER: admin
+      POSTGRES_PASSWORD: admin
+      POSTGRES_DB: info_vault
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U admin -d info_vault"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - info-vault-network
+    restart: unless-stopped
+
+  llama-server:
+    image: ghcr.io/ggml-org/llama.cpp:server
+    container_name: info-vault-llama
+    command:
+      - -hf
+      - Qwen/Qwen3-1.7B-GGUF:Q8_0
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8080"
+      - -c
+      - "16384"
+      - --embedding
+      - --pooling
+      - last
+    ports:
+      - "8080:8080"
+    volumes:
+      - llama-models:/root/.cache
+    networks:
+      - info-vault-network
+    restart: unless-stopped
+
+  frontend:
+    build: ./frontend
+    container_name: info-vault-frontend
+    depends_on:
+      - backend
+    ports:
+      - "4200:80"
+    networks:
+      - info-vault-network
+    restart: unless-stopped
+
+networks:
+  info-vault-network:
+    driver: bridge
+
+volumes:
+  postgres-data:
+  llama-models:
+  backend-downloads:

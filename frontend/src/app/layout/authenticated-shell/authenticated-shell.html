@@ -1,0 +1,8 @@
+@if (tenantId()) {
+  <div class="flex min-h-screen bg-neutral-50">
+    <app-side-nav [tenantId]="tenantId()" />
+    <main class="min-w-0 flex-1 px-8 py-7">
+      <router-outlet />
+    </main>
+  </div>
+}

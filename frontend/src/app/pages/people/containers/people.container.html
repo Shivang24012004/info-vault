@@ -1,0 +1,52 @@
+<section class="flex flex-col gap-6">
+  <header class="flex flex-wrap items-start justify-between gap-4">
+    <div>
+      <h1 class="font-display text-3xl font-semibold tracking-tight text-ink">People</h1>
+      <p class="mt-2 text-ink-muted">Members of this workspace.</p>
+    </div>
+
+    @if (canManagePeople()) {
+      <button
+        type="button"
+        class="rounded-lg bg-accent px-4 py-2.5 text-sm font-semibold text-white hover:bg-accent-hover"
+        (click)="onCreateClick()"
+      >
+        Add person
+      </button>
+    }
+  </header>
+
+  <app-paginated-list-view
+    [items]="people()"
+    [itemTemplate]="personRow"
+    [page]="page()"
+    [pageSize]="pageSize"
+    [loading]="loading()"
+    [error]="error()"
+    [isClickable]="false"
+    emptyMessage="No people yet."
+    loadingMessage="Loading people..."
+    (pageChange)="onPageChange($event)"
+  />
+
+  <ng-template #personRow let-person>
+    <div class="flex items-start justify-between gap-4">
+      <div class="min-w-0">
+        <p class="truncate font-medium text-ink">
+          {{ person.first_name }} {{ person.last_name }}
+        </p>
+        <p class="mt-1 truncate text-sm text-ink-muted">{{ person.email }}</p>
+      </div>
+      <time class="shrink-0 text-sm text-ink-muted">
+        {{ person.created_at | date: 'd MMM y' }}
+      </time>
+    </div>
+  </ng-template>
+</section>
+
+@if (createOpen()) {
+  <app-create-person-modal
+    (closed)="onCreateClosed()"
+    (created)="onCreated($event)"
+  />
+}

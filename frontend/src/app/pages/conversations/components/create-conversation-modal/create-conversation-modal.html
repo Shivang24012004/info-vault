@@ -1,0 +1,63 @@
+<div
+  class="fixed inset-0 z-50 flex items-center justify-center bg-ink/40 px-4"
+  (click)="onBackdropClick($event)"
+  role="presentation"
+>
+  <div
+    class="w-full max-w-lg rounded-xl border border-line bg-white p-6 shadow-lg"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="create-conversation-title"
+    (click)="$event.stopPropagation()"
+  >
+    <header class="mb-5">
+      <h2
+        id="create-conversation-title"
+        class="font-display text-2xl font-semibold tracking-tight text-ink"
+      >
+        New conversation
+      </h2>
+      <p class="mt-1 text-sm text-ink-muted">Give this chat a short title.</p>
+    </header>
+
+    <form class="flex flex-col gap-5" [formGroup]="form" (ngSubmit)="submit()">
+      <label class="flex flex-col gap-1.5">
+        <span class="text-sm font-medium text-ink">Title</span>
+        <input
+          type="text"
+          formControlName="title"
+          class="w-full rounded-lg border border-line bg-white px-3.5 py-2.5 text-ink outline-none focus:border-accent focus:ring-2 focus:ring-accent/30 disabled:opacity-60"
+          [disabled]="submitting()"
+          placeholder="Ask about a document…"
+        />
+        @if (form.controls.title.touched && form.controls.title.invalid) {
+          <span class="text-sm text-danger">Title is required.</span>
+        }
+      </label>
+
+      @if (errorMessage()) {
+        <p class="rounded-lg bg-danger/10 px-3.5 py-3 text-sm text-danger" role="alert">
+          {{ errorMessage() }}
+        </p>
+      }
+
+      <div class="flex justify-end gap-3">
+        <button
+          type="button"
+          class="rounded-lg border border-line bg-white px-4 py-2.5 text-sm font-semibold text-ink hover:bg-neutral-50 disabled:opacity-60"
+          (click)="onCancel()"
+          [disabled]="submitting()"
+        >
+          Cancel
+        </button>
+        <button
+          type="submit"
+          class="rounded-lg bg-accent px-4 py-2.5 text-sm font-semibold text-white hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-65"
+          [disabled]="submitting()"
+        >
+          {{ submitting() ? 'Creating…' : 'Create' }}
+        </button>
+      </div>
+    </form>
+  </div>
+</div>
