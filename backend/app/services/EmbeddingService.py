@@ -136,7 +136,7 @@ class EmbeddingService:
                     "content": (
                         "You are an advanced semantic search query expansion engine "
                         "specialized in enterprise document retrieval (RAG). Your task "
-                        "is to analyze the user's question and generate 6-8 high-quality, "
+                        "is to analyze the user's question and generate 4-5 high-quality, "
                         "semantically diverse search queries that maximize the probability "
                         "of retrieving relevant document chunks using embedding similarity. "
                         "Understand the user's intent, identify key concepts, entities, "

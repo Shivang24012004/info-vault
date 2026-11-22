@@ -3,7 +3,7 @@ import os
 import uuid
 
 from app.core.database import SessionLocal
-from app.helpers.chunking import PARTS_PER_PAGE, split_into_equal_parts
+from app.helpers.chunking import split_into_equal_parts
 from app.helpers.document_download import download_document_file
 from app.models.DocumentChunk import DocumentChunk
 from app.repositories.DocumentChunkRepository import DocumentChunkRepository
@@ -26,7 +26,7 @@ def document_change_task(
     Re-extract a document after a checksum change:
     1. Download the file from source_uri
     2. Extract page markdown via datalab-indra
-    3. Split each page into 4 equal chunks and persist them
+    3. Split each page with LlamaIndex SentenceSplitter and persist chunks
     4. Embed each chunk via llama-server and store embeddings
     """
     tenant_id = uuid.UUID(str(tenant_id))
@@ -72,7 +72,7 @@ def document_change_task(
         for page in extract_document(downloaded_path):
             page_number = int(page["page_number"])
             page_text = page.get("text") or ""
-            parts = split_into_equal_parts(page_text, PARTS_PER_PAGE)
+            parts = split_into_equal_parts(page_text)
 
             for part_text in parts:
                 if not part_text.strip():

@@ -10,3 +10,4 @@ cloudinary
 indra-ocr
 mdclense[robust]
 httpx>=0.27.0
+llama-index-core
