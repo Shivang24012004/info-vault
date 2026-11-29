@@ -3,18 +3,31 @@ import os
 import uuid
 
 from app.core.database import SessionLocal
-from app.helpers.chunking import split_into_equal_parts
 from app.helpers.document_download import download_document_file
 from app.models.DocumentChunk import DocumentChunk
 from app.repositories.DocumentChunkRepository import DocumentChunkRepository
 from app.repositories.DocumentRepository import DocumentRepository
 from app.repositories.JobsRepository import JobsRepository
 from app.services.EmbeddingService import EmbeddingService
-from app.services.ExtractionService import extract_document
+from docling.document_converter import DocumentConverter
+from docling_core.transforms.chunker.doc_chunk import DocChunk
+from docling_core.transforms.chunker.hybrid_chunker import HybridChunker
+from docling_core.transforms.chunker.tokenizer.huggingface import (
+    HuggingFaceTokenizer
+)
+from transformers import AutoTokenizer
 
 logger = logging.getLogger(__name__)
 
 EMBEDDING_BATCH_SIZE = int(os.getenv("EMBEDDING_BATCH_SIZE", "16"))
+EMBEDDING_MODEL = "Qwen/Qwen3-1.7B"
+MAX_TOKENS = 5000
+
+hf_tokenizer = AutoTokenizer.from_pretrained(EMBEDDING_MODEL)
+tokenizer = HuggingFaceTokenizer(
+    tokenizer=hf_tokenizer,
+    max_tokens=MAX_TOKENS
+)
 
 
 def document_change_task(
@@ -25,9 +38,8 @@ def document_change_task(
     """
     Re-extract a document after a checksum change:
     1. Download the file from source_uri
-    2. Extract page markdown via datalab-indra
-    3. Split each page with LlamaIndex SentenceSplitter and persist chunks
-    4. Embed each chunk via llama-server and store embeddings
+    2. Convert and chunk via Docling HybridChunker
+    3. Persist chunks and embed via EmbeddingService
     """
     tenant_id = uuid.UUID(str(tenant_id))
     job_id = uuid.UUID(str(job_id))
@@ -40,6 +52,7 @@ def document_change_task(
     embeddings = EmbeddingService()
     downloaded_path: str | None = None
     should_cleanup_download = False
+    converter = DocumentConverter()
 
     try:
         job = jobs.get_by_id(job_id)
@@ -69,25 +82,41 @@ def document_change_task(
         chunks.soft_delete_by_document(tenant_id, document_id)
 
         created_chunks: list[DocumentChunk] = []
-        for page in extract_document(downloaded_path):
-            page_number = int(page["page_number"])
-            page_text = page.get("text") or ""
-            parts = split_into_equal_parts(page_text)
 
-            for part_text in parts:
-                if not part_text.strip():
-                    continue
-                created_chunks.append(
-                    DocumentChunk(
-                        tenant_id=tenant_id,
-                        document_id=document_id,
-                        page_number=page_number,
-                        text=part_text,
-                        parent_chunk_id=None,
-                        bounding_box=None,
-                        embedding=None,
-                    )
+        result = converter.convert(downloaded_path)
+        doc = result.document
+        chunker = HybridChunker(
+            tokenizer=tokenizer,
+            merge_peers=True,
+            repeat_table_header=True,
+            always_emit_headings=True
+        )
+
+        for chunk in chunker.chunk(doc):
+            if not isinstance(chunk, DocChunk):
+                continue
+
+            content = chunker.contextualize(chunk)
+            if not content.strip():
+                continue
+
+            pages = sorted({
+                provenance.page_no
+                for item in chunk.meta.doc_items
+                for provenance in item.prov
+            })
+
+            created_chunks.append(
+                DocumentChunk(
+                    tenant_id=tenant_id,
+                    document_id=document_id,
+                    page_number=pages[0] if pages else 1,
+                    text=content,
+                    parent_chunk_id=None,
+                    bounding_box=None,
+                    embedding=None,
                 )
+            )
 
         if created_chunks:
             created_chunks = chunks.create_many(created_chunks)
