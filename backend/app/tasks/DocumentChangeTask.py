@@ -2,13 +2,15 @@ import logging
 import os
 import uuid
 
+from opensearchpy.helpers import bulk
+
 from app.core.database import SessionLocal
+from app.core.opensearch import client as opensearch_client
 from app.helpers.document_download import download_document_file
-from app.models.DocumentChunk import DocumentChunk
-from app.repositories.DocumentChunkRepository import DocumentChunkRepository
 from app.repositories.DocumentRepository import DocumentRepository
 from app.repositories.JobsRepository import JobsRepository
 from app.services.EmbeddingService import EmbeddingService
+from app.types.Document import OpenSearchDocumentChunk
 from docling.document_converter import DocumentConverter
 from docling_core.transforms.chunker.doc_chunk import DocChunk
 from docling_core.transforms.chunker.hybrid_chunker import HybridChunker
@@ -19,6 +21,7 @@ from transformers import AutoTokenizer
 
 logger = logging.getLogger(__name__)
 
+INDEX = "document_chunks"
 EMBEDDING_BATCH_SIZE = int(os.getenv("EMBEDDING_BATCH_SIZE", "16"))
 EMBEDDING_MODEL = "Qwen/Qwen3-1.7B"
 MAX_TOKENS = 5000
@@ -30,6 +33,35 @@ tokenizer = HuggingFaceTokenizer(
 )
 
 
+def _upsert_chunks_to_opensearch(chunks: list[OpenSearchDocumentChunk]) -> int:
+    """Index chunks by chunk_id (create or replace). Returns number of docs sent."""
+    actions = []
+    for chunk in chunks:
+        if not chunk.chunk_id or not chunk.embedding:
+            continue
+        actions.append(
+            {
+                "_op_type": "index",
+                "_index": INDEX,
+                "_id": chunk.chunk_id,
+                "_source": chunk.model_dump(mode="json"),
+            }
+        )
+
+    if not actions:
+        return 0
+
+    success, errors = bulk(
+        opensearch_client,
+        actions,
+        refresh=True,
+        raise_on_error=False,
+    )
+    if errors:
+        raise RuntimeError(f"OpenSearch bulk upsert failed: {errors[:3]}")
+    return success
+
+
 def document_change_task(
     tenant_id: uuid.UUID | str,
     job_id: uuid.UUID | str,
@@ -39,7 +71,7 @@ def document_change_task(
     Re-extract a document after a checksum change:
     1. Download the file from source_uri
     2. Convert and chunk via Docling HybridChunker
-    3. Persist chunks and embed via EmbeddingService
+    3. Embed chunks and upsert them into OpenSearch
     """
     tenant_id = uuid.UUID(str(tenant_id))
     job_id = uuid.UUID(str(job_id))
@@ -48,7 +80,6 @@ def document_change_task(
     db = SessionLocal()
     jobs = JobsRepository(db)
     documents = DocumentRepository(db)
-    chunks = DocumentChunkRepository(db)
     embeddings = EmbeddingService()
     downloaded_path: str | None = None
     should_cleanup_download = False
@@ -79,9 +110,14 @@ def document_change_task(
         downloaded_path = download_document_file(document.source_uri)
         should_cleanup_download = downloaded_path != document.source_uri
 
-        chunks.soft_delete_by_document(tenant_id, document_id)
+        # chunks.soft_delete_by_document(tenant_id, document_id)
+        opensearch_client.delete_by_query(
+            index=INDEX,
+            body={"query": {"term": {"document_id": str(document_id)}}},
+            refresh=True,
+        )
 
-        created_chunks: list[DocumentChunk] = []
+        created_chunks: list[OpenSearchDocumentChunk] = []
 
         result = converter.convert(downloaded_path)
         doc = result.document
@@ -107,26 +143,30 @@ def document_change_task(
             })
 
             created_chunks.append(
-                DocumentChunk(
-                    tenant_id=tenant_id,
-                    document_id=document_id,
+                OpenSearchDocumentChunk(
+                    chunk_id=str(uuid.uuid4()),
+                    document_id=str(document_id),
+                    tenant_id=str(tenant_id),
                     page_number=pages[0] if pages else 1,
                     text=content,
-                    parent_chunk_id=None,
-                    bounding_box=None,
                     embedding=None,
                 )
             )
 
         if created_chunks:
-            created_chunks = chunks.create_many(created_chunks)
-
             for start in range(0, len(created_chunks), EMBEDDING_BATCH_SIZE):
                 batch = created_chunks[start : start + EMBEDDING_BATCH_SIZE]
                 vectors = embeddings.embed_texts([chunk.text for chunk in batch])
                 for chunk, vector in zip(batch, vectors):
                     chunk.embedding = vector
-                db.commit()
+
+            indexed = _upsert_chunks_to_opensearch(created_chunks)
+            # logger.info(
+            #     "Upserted %s/%s chunks to OpenSearch for document %s",
+            #     indexed,
+            #     len(created_chunks),
+            #     document_id,
+            # )
 
         job.status = "COMPLETED"
         job.additional_data = {

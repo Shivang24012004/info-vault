@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -11,6 +11,15 @@ class DocumentCreate(BaseModel):
     size: int = Field(ge=0)
     checksum: str = Field(min_length=1, max_length=64)
 
+class OpenSearchDocumentChunk(BaseModel):
+    chunk_id: str | None
+    document_id: str | None
+    tenant_id: str | None
+    page_number: int | None
+    text: str | None
+    embedding: list[float] | None
+    created_at: datetime | None = Field(default_factory=lambda: datetime.now(timezone.utc))
+    updated_at: datetime | None = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 class DocumentUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=255)
@@ -18,7 +27,6 @@ class DocumentUpdate(BaseModel):
     source_uri: str | None = Field(default=None, min_length=1, max_length=255)
     size: int | None = Field(default=None, ge=0)
     checksum: str | None = Field(default=None, min_length=1, max_length=64)
-
 
 class DocumentResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
