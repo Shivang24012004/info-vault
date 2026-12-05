@@ -1,12 +1,15 @@
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+import json
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
-
+import logging
 from app.core.database import Base, engine
+from app.core.opensearch import client as opensearch_client
 from app.models.Chat import Chat
 from app.models.Conversation import Conversation
 from app.models.Document import Document
@@ -24,6 +27,7 @@ from app.routes.PermissionRoute import router as permission_router
 from app.routes.TenantRoute import router as tenant_router
 from app.routes.UserRoute import router as user_router
 
+logger = logging.getLogger(__name__)
 
 def _run_sql(statement: str, *, warning: str | None = None) -> None:
     """Run one statement in its own transaction so a failure cannot roll back others."""
@@ -32,7 +36,7 @@ def _run_sql(statement: str, *, warning: str | None = None) -> None:
             connection.execute(text(statement))
     except SQLAlchemyError as exc:
         if warning:
-            print(f"{warning}: {exc}")
+            logger.info(f"{warning}: {exc}")
 
 
 def _ensure_schema() -> None:
@@ -46,12 +50,12 @@ def _ensure_schema() -> None:
     try:
         Base.metadata.create_all(bind=engine)
     except SQLAlchemyError as exc:
-        print(f"Warning: Full schema create failed, creating tables individually: {exc}")
+        logger.info(f"Warning: Full schema create failed, creating tables individually: {exc}")
         for table in Base.metadata.sorted_tables:
             try:
                 table.create(bind=engine, checkfirst=True)
             except SQLAlchemyError as table_exc:
-                print(f"Warning: Could not create table '{table.name}': {table_exc}")
+                logger.info(f"Warning: Could not create table '{table.name}': {table_exc}")
 
     # Migrations only after tables exist, each in its own transaction.
     _run_sql(
@@ -75,13 +79,26 @@ def _database_health() -> tuple[bool, str]:
     except SQLAlchemyError as exc:
         return False, str(exc.__class__.__name__)
 
+def _ensure_opensearch_schema() -> None:
+    try:
+        index_name = "document_chunks"
+        schema_path = Path(__file__).resolve().parent.parent / "open_search_schema.json"
+        with open(schema_path, "r", encoding="utf-8") as file:
+            data = json.load(file)
+
+        if not opensearch_client.indices.exists(index=index_name):
+            opensearch_client.indices.create(index=index_name, body=data)
+            logger.info(f"Created OpenSearch index '{index_name}'")
+    except Exception as e:
+        logger.warning(f"Warning: Could not ensure OpenSearch schema: {e}")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     try:
         _ensure_schema()
+        _ensure_opensearch_schema()
     except Exception as e:
-        print(f"Warning: Could not initialize DB schema on startup: {e}")
+        logger.info(f"Warning: Could not initialize DB schema on startup: {e}")
     yield
 
 app = FastAPI(

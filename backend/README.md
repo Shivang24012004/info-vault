@@ -272,7 +272,9 @@ python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env   # edit DATABASE_URL, JWT, Cloudinary, LLAMA_SERVER_URL
 
-uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+# Prefer this so uvicorn always uses .venv (avoids system Python ModuleNotFoundError):
+./run.sh
+# or: .venv/bin/python -m uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 ```
 
 Example llama-server (matches Compose):
