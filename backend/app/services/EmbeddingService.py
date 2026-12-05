@@ -12,7 +12,7 @@ import httpx
 EMBEDDING_DIMENSIONS = int(os.getenv("EMBEDDING_DIMENSIONS", "768"))
 LLAMA_SERVER_URL = os.getenv("LLAMA_SERVER_URL", "http://127.0.0.1:8080").rstrip("/")
 CHAT_SERVER_URL = os.getenv("CHAT_SERVER_URL", LLAMA_SERVER_URL).rstrip("/")
-EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "Qwen/Qwen3-1.7B-GGUF:Q8_0")
+EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "huggingface.co/qwen/qwen3-1.7b-gguf:Q8_0")
 EMBEDDING_ALLOW_FALLBACK = os.getenv(
     "EMBEDDING_ALLOW_FALLBACK", "false"
 ).strip().lower() in {"1", "true", "yes", "on"}
@@ -130,6 +130,7 @@ class EmbeddingService:
 
     def get_possible_reasons(self, query: str) -> dict[str, Any]:
         payload = {
+            "model": self.model,
             "messages": [
                 {
                     "role": "system",
@@ -190,6 +191,7 @@ class EmbeddingService:
         max_tokens: int = 1024,
     ) -> Iterator[str]:
         payload = {
+            "model": self.model,
             "messages": messages,
             "temperature": temperature,
             "max_tokens": max_tokens,
@@ -215,6 +217,7 @@ class EmbeddingService:
         max_tokens: int = 1024,
     ) -> AsyncIterator[str]:
         payload = {
+            "model": self.model,
             "messages": messages,
             "temperature": temperature,
             "max_tokens": max_tokens,
