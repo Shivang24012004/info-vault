@@ -1,0 +1,36 @@
+Open Search :
+
+docker run -d \
+  --name info-vault-opensearch \
+  --restart unless-stopped \
+  -p 9200:9200 \
+  -p 9600:9600 \
+  -e "discovery.type=single-node" \
+  -e "cluster.name=info-vault-cluster" \
+  -e "node.name=info-vault-node" \
+  -e "OPENSEARCH_INITIAL_ADMIN_PASSWORD=ShivangMewada24" \
+  -e "OPENSEARCH_JAVA_OPTS=-Xms2g -Xmx2g" \
+  -v info-vault-opensearch-data:/usr/share/opensearch/data \
+  opensearchproject/opensearch:3
+
+Postgres :
+
+docker run -d \
+  --name info-vault-postgres \
+  -e POSTGRES_USER=admin \
+  -e POSTGRES_PASSWORD=admin \
+  -e POSTGRES_DB=info_vault \
+  -p 5432:5432 \
+  -v postgres-data:/usr/share/postgres/data \
+  --restart unless-stopped \
+  pgvector/pgvector:pg16
+
+llama.cpp :
+
+llama-server \
+  --model /Users/shivangmewada24/models/Qwen3-1.7B-Q8_0.gguf \
+  --host 0.0.0.0 \
+  --port 8080 \
+  -c 16384 \
+  --embedding \
+  --pooling last
