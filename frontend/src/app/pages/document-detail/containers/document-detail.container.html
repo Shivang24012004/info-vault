@@ -1,0 +1,151 @@
+<section class="flex h-[calc(100vh-6rem)] flex-col gap-4">
+  <header class="flex flex-wrap items-start justify-between gap-3">
+    <div class="min-w-0">
+      <a
+        [routerLink]="['/t', tenantId(), 'documents']"
+        class="text-sm font-medium text-accent hover:text-accent-hover"
+      >
+        ← Documents
+      </a>
+      <h1 class="mt-1 truncate font-display text-2xl font-semibold tracking-tight text-ink">
+        {{ document()?.name || (loading() ? 'Loading…' : 'Document') }}
+      </h1>
+      @if (document(); as doc) {
+        <p class="mt-1 text-sm text-ink-muted">
+          {{ doc.source_type }} · {{ formatSize(doc.size) }} · Updated
+          {{ doc.updated_at | date: 'd MMM y, HH:mm' }}
+        </p>
+      }
+    </div>
+
+  </header>
+
+  @if (error()) {
+    <p class="rounded-lg bg-danger/10 px-3.5 py-3 text-sm text-danger" role="alert">
+      {{ error() }}
+    </p>
+  }
+
+  @if (loading()) {
+    <div
+      class="flex min-h-0 flex-1 items-center justify-center rounded-xl border border-line bg-white"
+    >
+      <p class="text-sm text-ink-muted">Loading document…</p>
+    </div>
+  } @else if (document(); as doc) {
+    @if (isPreviewable()) {
+      <div class="flex shrink-0 flex-wrap items-center gap-2 rounded-xl border border-line bg-white px-3 py-2">
+        <div class="flex items-center gap-1">
+          <button
+            type="button"
+            class="rounded-lg border border-line px-2.5 py-1.5 text-sm font-medium text-ink hover:bg-neutral-50 disabled:opacity-40"
+            [disabled]="page() <= 1"
+            (click)="previousPage()"
+            aria-label="Previous page"
+          >
+            ‹
+          </button>
+          <span class="min-w-20 px-1 text-center text-sm text-ink-muted">
+            {{ page() }} / {{ totalPages() || '—' }}
+          </span>
+          <button
+            type="button"
+            class="rounded-lg border border-line px-2.5 py-1.5 text-sm font-medium text-ink hover:bg-neutral-50 disabled:opacity-40"
+            [disabled]="!totalPages() || page() >= totalPages()"
+            (click)="nextPage()"
+            aria-label="Next page"
+          >
+            ›
+          </button>
+        </div>
+
+        <span class="hidden h-5 w-px bg-line sm:block" aria-hidden="true"></span>
+
+        <div class="flex items-center gap-1">
+          <button
+            type="button"
+            class="rounded-lg border border-line px-2.5 py-1.5 text-sm font-medium text-ink hover:bg-neutral-50"
+            (click)="zoomOut()"
+            aria-label="Zoom out"
+          >
+            −
+          </button>
+          <button
+            type="button"
+            class="min-w-16 rounded-lg px-2 py-1.5 text-sm font-medium text-ink-muted hover:bg-neutral-50"
+            (click)="resetZoom()"
+            title="Reset zoom"
+          >
+            {{ zoomPercent() }}%
+          </button>
+          <button
+            type="button"
+            class="rounded-lg border border-line px-2.5 py-1.5 text-sm font-medium text-ink hover:bg-neutral-50"
+            (click)="zoomIn()"
+            aria-label="Zoom in"
+          >
+            +
+          </button>
+        </div>
+
+        <span class="hidden h-5 w-px bg-line sm:block" aria-hidden="true"></span>
+
+        <button
+          type="button"
+          class="rounded-lg border border-line px-3 py-1.5 text-sm font-medium text-ink hover:bg-neutral-50"
+          (click)="rotate()"
+        >
+          Rotate
+        </button>
+      </div>
+
+      @if (pdfError()) {
+        <p class="rounded-lg bg-danger/10 px-3.5 py-3 text-sm text-danger" role="alert">
+          {{ pdfError() }}
+        </p>
+      }
+
+      <div
+        class="relative min-h-0 flex-1 overflow-hidden rounded-xl border border-line bg-neutral-100"
+      >
+        @if (pdfLoading()) {
+          <div class="absolute inset-0 z-10 flex items-center justify-center bg-white/80">
+            <p class="text-sm text-ink-muted">Rendering PDF…</p>
+          </div>
+        }
+
+        <pdf-viewer
+          class="document-viewer"
+          [src]="doc.source_uri"
+          [render-text]="true"
+          [original-size]="false"
+          [autoresize]="true"
+          [show-all]="true"
+          [stick-to-page]="true"
+          [show-borders]="true"
+          [page]="page()"
+          [zoom]="zoom()"
+          [rotation]="rotation()"
+          (after-load-complete)="onPdfLoad($event)"
+          (error)="onPdfError()"
+          (pageChange)="onPageChange($event)"
+        />
+      </div>
+    } @else {
+      <div
+        class="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 rounded-xl border border-line bg-white px-6 text-center"
+      >
+        <div>
+          <p class="font-medium text-ink">Preview not available</p>
+          <p class="mt-1 max-w-md text-sm text-ink-muted">
+            @if (doc.source_uri.startsWith('pending://')) {
+              This file is still uploading or processing. Come back once the upload finishes.
+            } @else {
+              In-app preview supports PDF files. Open the original file to view this document.
+            }
+          </p>
+        </div>
+      </div>
+    }
+  }
+</section>

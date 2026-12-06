@@ -35,6 +35,13 @@ export class DocumentsService {
     );
   }
 
+  getDocument(documentId: string): Observable<DocumentResponse> {
+    const tenantId = this.tenantContext.requireTenantId();
+    return this.http.get<DocumentResponse>(
+      `${API_BASE_URL}/tenants/${tenantId}/documents/${documentId}`,
+    );
+  }
+
   createSignedUrl(resourceType = 'auto'): Observable<SignedUploadUrl> {
     const tenantId = this.tenantContext.requireTenantId();
     const params = new HttpParams().set('resource_type', resourceType);
