@@ -18,6 +18,15 @@
       }
     </div>
 
+    @if (isPreviewable()) {
+      <button
+        type="button"
+        class="rounded-lg border border-line bg-white px-3.5 py-2 text-sm font-semibold text-ink hover:bg-neutral-50"
+        (click)="openSource()"
+      >
+        Open original
+      </button>
+    }
   </header>
 
   @if (error()) {
@@ -34,101 +43,18 @@
     </div>
   } @else if (document(); as doc) {
     @if (isPreviewable()) {
-      <div class="flex shrink-0 flex-wrap items-center gap-2 rounded-xl border border-line bg-white px-3 py-2">
-        <div class="flex items-center gap-1">
-          <button
-            type="button"
-            class="rounded-lg border border-line px-2.5 py-1.5 text-sm font-medium text-ink hover:bg-neutral-50 disabled:opacity-40"
-            [disabled]="page() <= 1"
-            (click)="previousPage()"
-            aria-label="Previous page"
-          >
-            ‹
-          </button>
-          <span class="min-w-20 px-1 text-center text-sm text-ink-muted">
-            {{ page() }} / {{ totalPages() || '—' }}
-          </span>
-          <button
-            type="button"
-            class="rounded-lg border border-line px-2.5 py-1.5 text-sm font-medium text-ink hover:bg-neutral-50 disabled:opacity-40"
-            [disabled]="!totalPages() || page() >= totalPages()"
-            (click)="nextPage()"
-            aria-label="Next page"
-          >
-            ›
-          </button>
-        </div>
-
-        <span class="hidden h-5 w-px bg-line sm:block" aria-hidden="true"></span>
-
-        <div class="flex items-center gap-1">
-          <button
-            type="button"
-            class="rounded-lg border border-line px-2.5 py-1.5 text-sm font-medium text-ink hover:bg-neutral-50"
-            (click)="zoomOut()"
-            aria-label="Zoom out"
-          >
-            −
-          </button>
-          <button
-            type="button"
-            class="min-w-16 rounded-lg px-2 py-1.5 text-sm font-medium text-ink-muted hover:bg-neutral-50"
-            (click)="resetZoom()"
-            title="Reset zoom"
-          >
-            {{ zoomPercent() }}%
-          </button>
-          <button
-            type="button"
-            class="rounded-lg border border-line px-2.5 py-1.5 text-sm font-medium text-ink hover:bg-neutral-50"
-            (click)="zoomIn()"
-            aria-label="Zoom in"
-          >
-            +
-          </button>
-        </div>
-
-        <span class="hidden h-5 w-px bg-line sm:block" aria-hidden="true"></span>
-
-        <button
-          type="button"
-          class="rounded-lg border border-line px-3 py-1.5 text-sm font-medium text-ink hover:bg-neutral-50"
-          (click)="rotate()"
-        >
-          Rotate
-        </button>
-      </div>
-
-      @if (pdfError()) {
-        <p class="rounded-lg bg-danger/10 px-3.5 py-3 text-sm text-danger" role="alert">
-          {{ pdfError() }}
-        </p>
-      }
-
       <div
         class="relative min-h-0 flex-1 overflow-hidden rounded-xl border border-line bg-neutral-100"
       >
-        @if (pdfLoading()) {
-          <div class="absolute inset-0 z-10 flex items-center justify-center bg-white/80">
-            <p class="text-sm text-ink-muted">Rendering PDF…</p>
-          </div>
-        }
-
-        <pdf-viewer
+        <ngx-doc-viewer
           class="document-viewer"
-          [src]="doc.source_uri"
-          [render-text]="true"
-          [original-size]="false"
-          [autoresize]="true"
-          [show-all]="true"
-          [stick-to-page]="true"
-          [show-borders]="true"
-          [page]="page()"
-          [zoom]="zoom()"
-          [rotation]="rotation()"
-          (after-load-complete)="onPdfLoad($event)"
-          (error)="onPdfError()"
-          (pageChange)="onPageChange($event)"
+          [url]="doc.source_uri"
+          [viewer]="viewer()"
+          [googleCheckContentLoaded]="true"
+          [officeAutoRetry]="true"
+          secondaryActionText="Open original"
+          secondaryActionMode="open"
+          loadingText="Preparing preview…"
         />
       </div>
     } @else {
@@ -138,11 +64,7 @@
         <div>
           <p class="font-medium text-ink">Preview not available</p>
           <p class="mt-1 max-w-md text-sm text-ink-muted">
-            @if (doc.source_uri.startsWith('pending://')) {
-              This file is still uploading or processing. Come back once the upload finishes.
-            } @else {
-              In-app preview supports PDF files. Open the original file to view this document.
-            }
+            This file is still uploading or processing. Come back once the upload finishes.
           </p>
         </div>
       </div>
