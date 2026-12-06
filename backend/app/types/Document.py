@@ -18,6 +18,7 @@ class OpenSearchDocumentChunk(BaseModel):
     page_number: int | None
     text: str | None
     embedding: list[float] | None
+    allowed_user_ids: list[str] | None
     created_at: datetime | None = Field(default_factory=lambda: datetime.now(timezone.utc))
     updated_at: datetime | None = Field(default_factory=lambda: datetime.now(timezone.utc))
 

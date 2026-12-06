@@ -50,6 +50,21 @@ class UserPermissionRepository:
             UserPermission.permission_uri.in_(permission_uris),
         )
         return list(self.db.scalars(statement).all())
+    
+    def list_users_with_permission_uris(
+        self,
+        tenant_id: uuid.UUID,
+        permission_uris: list[str],
+    ) -> list[str]:
+        if not permission_uris:
+            return []
+        
+        statement = select(UserPermission.user_id).distinct().where(
+            UserPermission.tenant_id == tenant_id,
+            UserPermission.deleted_at.is_(None),
+            UserPermission.permission_uri.in_(permission_uris),
+        )
+        return [str(user_id) for user_id in self.db.scalars(statement).all()]
 
     def get_by_id(
         self,

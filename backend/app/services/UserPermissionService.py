@@ -1,12 +1,19 @@
+import logging
 import uuid
 from datetime import datetime, timezone
 
 from sqlalchemy.orm import Session
 
+from app.helpers.opensearch_acl import (
+    grant_user_on_permission_uri,
+    sync_allowed_user_ids_for_permission_uri,
+)
 from app.models.UserPermission import UserPermission
 from app.repositories.TenantRepository import TenantRepository
 from app.repositories.UserPermissionRepository import UserPermissionRepository
 from app.repositories.UserRepository import UserRepository
+
+logger = logging.getLogger(__name__)
 
 
 class TenantNotFoundError(Exception):
@@ -27,6 +34,7 @@ class InvalidPermissionUriError(Exception):
 
 class UserPermissionService:
     def __init__(self, db: Session):
+        self.db = db
         self.repository = UserPermissionRepository(db)
         self.tenants = TenantRepository(db)
         self.users = UserRepository(db)
@@ -47,7 +55,15 @@ class UserPermissionService:
             tenant_id=tenant_id,
             permission_uri=permission_uri,
         )
-        return self.repository.create(user_permission)
+        created = self.repository.create(user_permission)
+        try:
+            grant_user_on_permission_uri(tenant_id, user_id, permission_uri)
+        except Exception:
+            logger.exception(
+                "OpenSearch ACL grant failed after creating user permission %s",
+                created.id,
+            )
+        return created
 
     def get_user_permission(
         self,
@@ -93,7 +109,8 @@ class UserPermissionService:
             new_permission_uri,
         )
 
-        if new_permission_uri != user_permission.permission_uri:
+        previous_uri = user_permission.permission_uri
+        if new_permission_uri != previous_uri:
             self._require_unique(
                 tenant_id,
                 user_permission.user_id,
@@ -102,7 +119,26 @@ class UserPermissionService:
             )
             user_permission.permission_uri = new_permission_uri
 
-        return self.repository.update(user_permission)
+        updated = self.repository.update(user_permission)
+        if new_permission_uri != previous_uri:
+            try:
+                # Recompute both old and new scopes so revoke/grant stay correct.
+                sync_allowed_user_ids_for_permission_uri(
+                    self.db,
+                    tenant_id,
+                    previous_uri,
+                )
+                sync_allowed_user_ids_for_permission_uri(
+                    self.db,
+                    tenant_id,
+                    new_permission_uri,
+                )
+            except Exception:
+                logger.exception(
+                    "OpenSearch ACL sync failed after updating user permission %s",
+                    assignment_id,
+                )
+        return updated
 
     def delete_user_permission(
         self,
@@ -113,8 +149,21 @@ class UserPermissionService:
         if user_permission is None:
             return None
 
+        permission_uri = user_permission.permission_uri
         user_permission.deleted_at = datetime.now(timezone.utc)
-        return self.repository.update(user_permission)
+        deleted = self.repository.update(user_permission)
+        try:
+            sync_allowed_user_ids_for_permission_uri(
+                self.db,
+                tenant_id,
+                permission_uri,
+            )
+        except Exception:
+            logger.exception(
+                "OpenSearch ACL sync failed after deleting user permission %s",
+                assignment_id,
+            )
+        return deleted
 
     def _require_tenant(self, tenant_id: uuid.UUID) -> None:
         if self.tenants.get_by_id(tenant_id) is None:

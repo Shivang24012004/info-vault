@@ -12,7 +12,15 @@ import httpx
 EMBEDDING_DIMENSIONS = int(os.getenv("EMBEDDING_DIMENSIONS", "768"))
 LLAMA_SERVER_URL = os.getenv("LLAMA_SERVER_URL", "http://127.0.0.1:8080").rstrip("/")
 CHAT_SERVER_URL = os.getenv("CHAT_SERVER_URL", LLAMA_SERVER_URL).rstrip("/")
-EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "huggingface.co/qwen/qwen3-1.7b-gguf:Q8_0")
+# Dedicated embedding model (not a chat LLM). Qwen3-Embedding supports MRL 768.
+EMBEDDING_MODEL = os.getenv(
+    "EMBEDDING_MODEL", "Qwen/Qwen3-Embedding-0.6B-GGUF:Q8_0"
+)
+CHAT_MODEL = os.getenv("CHAT_MODEL", "Qwen/Qwen3-1.7B-GGUF:Q8_0")
+QUERY_INSTRUCTION = (
+    "Instruct: Given a question, retrieve passages from the document that "
+    "answer the question"
+)
 EMBEDDING_ALLOW_FALLBACK = os.getenv(
     "EMBEDDING_ALLOW_FALLBACK", "false"
 ).strip().lower() in {"1", "true", "yes", "on"}
@@ -32,13 +40,23 @@ def _l2_normalize(vector: list[float]) -> list[float]:
     return [value / norm for value in vector]
 
 
-def _fit_dimensions(vector: Sequence[float], dimensions: int) -> list[float]:
+def _coerce_embedding(vector: Sequence[float], dimensions: int) -> list[float]:
+    """Normalize to the configured width for a dedicated embedding model.
+
+    Qwen3-Embedding uses Matryoshka Representation Learning: when the server
+    returns a wider vector (e.g. 1024), the leading `dimensions` are a valid
+    embedding. Zero-padding short vectors is rejected — that was a chat-model
+    workaround and destroys similarity geometry.
+    """
     values = list(vector)
     if len(values) == dimensions:
-        return values
+        return _l2_normalize(values)
     if len(values) > dimensions:
         return _l2_normalize(values[:dimensions])
-    return values + [0.0] * (dimensions - len(values))
+    raise RuntimeError(
+        f"Embedding dimension mismatch: got {len(values)}, expected {dimensions}. "
+        "Serve a dedicated embedding model (e.g. Qwen3-Embedding) and reindex."
+    )
 
 
 def _fallback_embedding(text: str, dimensions: int) -> list[float]:
@@ -74,6 +92,7 @@ class EmbeddingService:
             "/"
         )
         self.model = model or EMBEDDING_MODEL
+        self.chat_model = CHAT_MODEL
         self.dimensions = dimensions or EMBEDDING_DIMENSIONS
         self.timeout_seconds = timeout_seconds
         self.allow_fallback = (
@@ -87,6 +106,8 @@ class EmbeddingService:
         payload = {
             "model": self.model,
             "input": texts,
+            # Ask the server for MRL width when supported (OpenAI-compatible).
+            "dimensions": self.dimensions,
         }
         try:
             with httpx.Client(timeout=self.timeout_seconds) as client:
@@ -119,7 +140,7 @@ class EmbeddingService:
             embedding = item.get("embedding")
             if not isinstance(embedding, list) or not embedding:
                 raise RuntimeError("Embedding service returned an empty embedding")
-            embeddings.append(_fit_dimensions(embedding, self.dimensions))
+            embeddings.append(_coerce_embedding(embedding, self.dimensions))
         return embeddings
 
     def embed_text(self, text: str) -> list[float]:
@@ -128,16 +149,21 @@ class EmbeddingService:
             raise RuntimeError("Failed to embed text")
         return vectors[0]
 
+    def embed_query(self, query: str) -> list[float]:
+        # Qwen3-Embedding is asymmetric: queries need the instruction prefix,
+        # documents are embedded as-is.
+        return self.embed_text(f"{QUERY_INSTRUCTION}\nQuery: {query}")
+
     def get_possible_reasons(self, query: str) -> dict[str, Any]:
         payload = {
-            "model": self.model,
+            "model": self.chat_model,
             "messages": [
                 {
                     "role": "system",
                     "content": (
                         "You are an advanced semantic search query expansion engine "
                         "specialized in enterprise document retrieval (RAG). Your task "
-                        "is to analyze the user's question and generate 4-5 high-quality, "
+                        "is to analyze the user's question and generate 3-4 high-quality, "
                         "semantically diverse search queries that maximize the probability "
                         "of retrieving relevant document chunks using embedding similarity. "
                         "Understand the user's intent, identify key concepts, entities, "
@@ -191,7 +217,7 @@ class EmbeddingService:
         max_tokens: int = 1024,
     ) -> Iterator[str]:
         payload = {
-            "model": self.model,
+            "model": self.chat_model,
             "messages": messages,
             "temperature": temperature,
             "max_tokens": max_tokens,
@@ -217,7 +243,7 @@ class EmbeddingService:
         max_tokens: int = 1024,
     ) -> AsyncIterator[str]:
         payload = {
-            "model": self.model,
+            "model": self.chat_model,
             "messages": messages,
             "temperature": temperature,
             "max_tokens": max_tokens,

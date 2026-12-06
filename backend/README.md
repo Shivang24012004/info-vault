@@ -231,13 +231,16 @@ Copy `.env.example` to `.env` and fill in secrets:
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | Access token TTL |
 | `REFRESH_TOKEN_EXPIRE_DAYS` | Refresh token TTL |
 | `CLOUDINARY_CLOUD_NAME` / `API_KEY` / `API_SECRET` / `UPLOAD_PRESET` | Signed uploads |
-| `LLAMA_SERVER_URL` | Embeddings base URL |
+| `LLAMA_SERVER_URL` | Dedicated embedding server base URL |
 | `CHAT_SERVER_URL` | Chat completions base URL |
-| `EMBEDDING_MODEL` | Model id for `/v1/embeddings` |
-| `EMBEDDING_DIMENSIONS` | Vector size (`768`) |
+| `EMBEDDING_MODEL` | Dedicated embed model id (e.g. `Qwen/Qwen3-Embedding-0.6B-GGUF:Q8_0`) |
+| `CHAT_MODEL` | Chat model id for `/v1/chat/completions` |
+| `CHUNK_TOKENIZER_MODEL` | HF tokenizer id used by Docling HybridChunker |
+| `EMBEDDING_DIMENSIONS` | Vector size (`768`, MRL width for Qwen3-Embedding) |
 | `EMBEDDING_BATCH_SIZE` | Ingestion batch size |
+| `RETRIEVAL_CANDIDATE_LIMIT` | OpenSearch candidate pool per channel (`30`) |
 | `FILE_DOWNLOAD_PATH` | Local download dir for ingestion |
-| `EMBEDDING_ALLOW_FALLBACK` | Hash fallback if llama-server is down |
+| `EMBEDDING_ALLOW_FALLBACK` | Hash fallback if embedding server is down |
 
 ---
 
@@ -259,7 +262,8 @@ docker compose up --build
 | API | http://localhost:8000 |
 | OpenAPI | http://localhost:8000/docs |
 | Postgres | localhost:5432 (`admin` / `admin` / `info_vault`) |
-| llama-server | http://localhost:8080 |
+| llama-embed (embeddings) | http://localhost:8081 |
+| llama-chat | http://localhost:8080 |
 | Frontend | http://localhost:4200 |
 
 ### Manual (local)
@@ -277,15 +281,25 @@ cp .env.example .env   # edit DATABASE_URL, JWT, Cloudinary, LLAMA_SERVER_URL
 # or: .venv/bin/python -m uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 ```
 
-Example llama-server (matches Compose):
+Example llama.cpp servers (matches Compose — keep embed and chat separate):
 
 ```bash
+# Embeddings (dedicated model — do not use a chat LLM here)
+llama-server \
+  -hf Qwen/Qwen3-Embedding-0.6B-GGUF:Q8_0 \
+  --host 127.0.0.1 \
+  --port 8081 \
+  -c 8192 --embedding --pooling last
+
+# Chat / query expansion
 llama-server \
   -hf Qwen/Qwen3-1.7B-GGUF:Q8_0 \
   --host 127.0.0.1 \
   --port 8080 \
-  -c 16384 --embedding --pooling last
+  -c 16384
 ```
+
+After changing the embedding model, **reindex all documents** (old chat-LLM vectors are incompatible). Delete/recreate the OpenSearch `document_chunks` index if needed, then re-run document change jobs so chunks are embedded with Qwen3-Embedding.
 
 ### Docker image only
 
@@ -306,7 +320,5 @@ The image runs Python 3.14-slim with `uvicorn app.main:app` on port 8000.
 
 ## Future changes in system
 
-- Change the datalab-indra to docling
-- Use open search with embedding and BM25 algo
 - Apply reranking over the hybrid search for better results
-- (Optional) Change the LLM model to better one (last option)
+- (Optional) Change the chat LLM to a stronger model

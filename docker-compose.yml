@@ -5,14 +5,16 @@ services:
     depends_on:
       postgres-server:
         condition: service_healthy
-      llama-server:
+      llama-embed:
+        condition: service_started
+      llama-chat:
         condition: service_started
     env_file:
       - ./backend/.env
     environment:
       DATABASE_URL: postgresql+psycopg2://admin:admin@postgres-server:5432/info_vault
-      LLAMA_SERVER_URL: http://llama-server:8080
-      CHAT_SERVER_URL: http://llama-server:8080
+      LLAMA_SERVER_URL: http://llama-embed:8080
+      CHAT_SERVER_URL: http://llama-chat:8080
       FILE_DOWNLOAD_PATH: ./downloads
     ports:
       - "8000:8000"
@@ -42,9 +44,33 @@ services:
       - info-vault-network
     restart: unless-stopped
 
-  llama-server:
+  # Dedicated embedding model (Qwen3-Embedding). Do not use a chat LLM here.
+  llama-embed:
     image: ghcr.io/ggml-org/llama.cpp:server
-    container_name: info-vault-llama
+    container_name: info-vault-llama-embed
+    command:
+      - -hf
+      - Qwen/Qwen3-Embedding-0.6B-GGUF:Q8_0
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8080"
+      - -c
+      - "8192"
+      - --embedding
+      - --pooling
+      - last
+    ports:
+      - "8081:8080"
+    volumes:
+      - llama-models:/root/.cache
+    networks:
+      - info-vault-network
+    restart: unless-stopped
+
+  llama-chat:
+    image: ghcr.io/ggml-org/llama.cpp:server
+    container_name: info-vault-llama-chat
     command:
       - -hf
       - Qwen/Qwen3-1.7B-GGUF:Q8_0
@@ -54,9 +80,6 @@ services:
       - "8080"
       - -c
       - "16384"
-      - --embedding
-      - --pooling
-      - last
     ports:
       - "8080:8080"
     volumes:

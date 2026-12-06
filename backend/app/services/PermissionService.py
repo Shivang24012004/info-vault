@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 
 from sqlalchemy.orm import Session
 
+from app.helpers.opensearch_acl import sync_allowed_user_ids_for_assignments
 from app.models.Permission import Permission
 from app.models.UserPermission import UserPermission
 from app.types.Permission import PermissionAssignment
@@ -21,6 +22,7 @@ class DuplicatePermissionError(Exception):
 
 class PermissionService:
     def __init__(self, db: Session):
+        self.db = db
         self.repository = PermissionRepository(db)
         self.tenants = TenantRepository(db)
         self.user_permissions = UserPermissionRepository(db)
@@ -128,6 +130,7 @@ class PermissionService:
         assignment: PermissionAssignment
     ):
         rows: list[UserPermission] = []
+        grant_pairs: list[tuple[uuid.UUID, str]] = []
         for user_id_str, permission_uris in assignment.assignment.items():
             user_id = uuid.UUID(user_id_str)
             for permission_uri in permission_uris:
@@ -138,8 +141,11 @@ class PermissionService:
                         permission_uri=permission_uri
                     )
                 )
-                
-        return self.user_permissions.create_many(rows)
+                grant_pairs.append((user_id, permission_uri))
+
+        created = self.user_permissions.create_many(rows)
+        sync_allowed_user_ids_for_assignments(self.db, tenant_id, grant_pairs)
+        return created
         
 
     def delete_permission(

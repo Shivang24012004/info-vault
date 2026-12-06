@@ -17,16 +17,21 @@ from docling_core.transforms.chunker.hybrid_chunker import HybridChunker
 from docling_core.transforms.chunker.tokenizer.huggingface import (
     HuggingFaceTokenizer
 )
+from app.helpers.opensearch_acl import document_access_uris
+from app.repositories.UserPermissionRepository import UserPermissionRepository
 from transformers import AutoTokenizer
 
 logger = logging.getLogger(__name__)
 
 INDEX = "document_chunks"
 EMBEDDING_BATCH_SIZE = int(os.getenv("EMBEDDING_BATCH_SIZE", "16"))
-EMBEDDING_MODEL = "Qwen/Qwen3-1.7B"
+# Tokenizer for HybridChunker; keep aligned with the dedicated embedding family.
+CHUNK_TOKENIZER_MODEL = os.getenv(
+    "CHUNK_TOKENIZER_MODEL", "Qwen/Qwen3-Embedding-0.6B"
+)
 MAX_TOKENS = 5000
 
-hf_tokenizer = AutoTokenizer.from_pretrained(EMBEDDING_MODEL)
+hf_tokenizer = AutoTokenizer.from_pretrained(CHUNK_TOKENIZER_MODEL)
 tokenizer = HuggingFaceTokenizer(
     tokenizer=hf_tokenizer,
     max_tokens=MAX_TOKENS
@@ -84,6 +89,7 @@ def document_change_task(
     downloaded_path: str | None = None
     should_cleanup_download = False
     converter = DocumentConverter()
+    user_permission_repository = UserPermissionRepository(db)
 
     try:
         job = jobs.get_by_id(job_id)
@@ -118,6 +124,10 @@ def document_change_task(
         )
 
         created_chunks: list[OpenSearchDocumentChunk] = []
+        allowed_user_ids = user_permission_repository.list_users_with_permission_uris(
+            tenant_id=tenant_id,
+            permission_uris=document_access_uris(tenant_id, document_id),
+        )
 
         result = converter.convert(downloaded_path)
         doc = result.document
@@ -148,6 +158,7 @@ def document_change_task(
                     document_id=str(document_id),
                     tenant_id=str(tenant_id),
                     page_number=pages[0] if pages else 1,
+                    allowed_user_ids=allowed_user_ids,
                     text=content,
                     embedding=None,
                 )

@@ -27,10 +27,16 @@ import json
 
 logger = logging.getLogger(__name__)
 
+# Wide per-query candidate pool; final context kept small after multi-query RRF.
 TOP_CHUNK_LIMIT = 8
-PER_QUERY_LIMIT = 5
+PER_QUERY_LIMIT = 30
 MAX_HISTORY_CHARS = 800
 MAX_CONTEXT_CHARS = 6000
+# Reciprocal-rank fusion across expanded queries. Original query is weighted
+# higher so paraphrase noise cannot dominate the final context set.
+MULTI_QUERY_RRF_K = 60
+ORIGINAL_QUERY_RRF_WEIGHT = 2.0
+EXPANSION_QUERY_RRF_WEIGHT = 1.0
 
 class TenantNotFoundError(Exception):
     pass
@@ -74,6 +80,22 @@ class DocumentService:
         try:
             document = self.repository.create(document)
 
+            if owner_user_id is not None:
+                write_uri = f"/{tenant_id}/documents/{document.id}/*"
+                existing = self.user_permissions.get_by_user_and_uri(
+                    tenant_id,
+                    owner_user_id,
+                    write_uri,
+                )
+                if existing is None:
+                    self.user_permissions.create(
+                        UserPermission(
+                            user_id=owner_user_id,
+                            tenant_id=tenant_id,
+                            permission_uri=write_uri,
+                        )
+                    )
+
             if not self.repository.checksum_exist(tenant_id, document.checksum):
                 job = self.jobs.create(
                     Jobs(
@@ -87,35 +109,16 @@ class DocumentService:
                         },
                     )
                 )
-                
-                
                 background_tasks.add_task(
                     document_change_task,
                     tenant_id=tenant_id,
                     job_id=job.id,
                     document_id=document.id,
                 )
-                
-            
         except IntegrityError as exc:
             self.db.rollback()
             raise DuplicateDocumentError from exc
 
-        if owner_user_id is not None:
-            write_uri = f"/{tenant_id}/documents/{document.id}/*"
-            existing = self.user_permissions.get_by_user_and_uri(
-                tenant_id,
-                owner_user_id,
-                write_uri,
-            )
-            if existing is None:
-                self.user_permissions.create(
-                    UserPermission(
-                        user_id=owner_user_id,
-                        tenant_id=tenant_id,
-                        permission_uri=write_uri,
-                    )
-                )
         return document
 
     def get_document(
@@ -208,6 +211,7 @@ class DocumentService:
 
         return document
     
+    # TODO : improve performance
     async def chat_response(
         self,
         tenant_id: uuid.UUID,
@@ -250,7 +254,7 @@ class DocumentService:
             return
 
         # 0) First bytes must leave immediately for a streaming UX.
-        yield await emit({"type": "started", "query": query})
+        # yield await emit({"type": "started", "query": query})
 
         # 1) Expand query (blocking LLM call) after announcing progress.
         yield await emit({"type": "status", "stage": "expanding"})
@@ -259,13 +263,13 @@ class DocumentService:
             embedding_service.get_possible_reasons,
             query,
         )
-        search_queries = [query]
+        raw_queries = [query]
         if isinstance(expansion, dict):
-            search_queries.extend(expansion.get("search_queries") or [])
+            raw_queries.extend(expansion.get("search_queries") or [])
 
-        unique_queries: list[str] = []
+        search_queries: list[str] = []
         seen_queries: set[str] = set()
-        for item in search_queries:
+        for item in raw_queries:
             normalized = (item or "").strip()
             if not normalized:
                 continue
@@ -273,30 +277,24 @@ class DocumentService:
             if key in seen_queries:
                 continue
             seen_queries.add(key)
-            unique_queries.append(normalized)
+            search_queries.append(normalized)
 
         yield await emit(
             {
                 "type": "expansion",
                 "original_query": query,
-                "search_queries": unique_queries,
+                "search_queries": search_queries,
             }
         )
 
-        best_by_id: dict[uuid.UUID, tuple[DocumentChunk, float]] = {}
-        for index, search_query in enumerate(unique_queries, start=1):
-            yield await emit(
-                {
-                    "type": "status",
-                    "stage": "retrieving",
-                    "query_index": index,
-                    "query": search_query,
-                }
-            )
-
+        # Fuse expansion result lists with RRF. Do not min() per-query distances:
+        # those scores are only ranked within a single query's candidate set.
+        rrf_scores: dict[uuid.UUID, float] = {}
+        chunk_by_id: dict[uuid.UUID, DocumentChunk] = {}
+        for index, search_query in enumerate(search_queries):
             try:
                 query_vector = await asyncio.to_thread(
-                    embedding_service.embed_text,
+                    embedding_service.embed_query,
                     search_query,
                 )
             except Exception as error:
@@ -312,15 +310,25 @@ class DocumentService:
                 tenant_id,
                 current_user.id,
                 query_vector,
+                search_query,
                 PER_QUERY_LIMIT,
             )
-            for chunk, distance in matches:
-                existing = best_by_id.get(chunk.id)
-                if existing is None or distance < existing[1]:
-                    best_by_id[chunk.id] = (chunk, distance)
+            query_weight = (
+                ORIGINAL_QUERY_RRF_WEIGHT
+                if index == 0
+                else EXPANSION_QUERY_RRF_WEIGHT
+            )
+            for rank, (chunk, _distance) in enumerate(matches, start=1):
+                rrf_scores[chunk.id] = rrf_scores.get(chunk.id, 0.0) + query_weight / (
+                    MULTI_QUERY_RRF_K + rank
+                )
+                chunk_by_id[chunk.id] = chunk
 
-        top_chunks = sorted(best_by_id.values(), key=lambda item: item[1])[
-            :TOP_CHUNK_LIMIT
+        top_chunks = [
+            (chunk_by_id[chunk_id], 1.0 / score)
+            for chunk_id, score in sorted(
+                rrf_scores.items(), key=lambda item: item[1], reverse=True
+            )[:TOP_CHUNK_LIMIT]
         ]
         yield await emit(
             {
@@ -362,7 +370,8 @@ class DocumentService:
             "\n\n".join(
                 (
                     f"[document_id={chunk.document_id} page={chunk.page_number}]\n"
-                    f"{chunk.text}"
+                    f"{chunk.text}\n"
+                    f"[created_at={chunk.created_at}]"
                 )
                 for chunk, _ in top_chunks
             ),
@@ -386,6 +395,9 @@ class DocumentService:
                     "Be concise and cite document_id/page when useful. "
                     "Use prior conversation only for continuity; prefer document context "
                     "for facts."
+                    "Also take care of created_at timestamps that appears in the context." 
+                    "So that in case of multiple chunks from the same document, you can use the created_at" 
+                    "timestamp to determine which chunk is more recent and relevant to the user's question."
                 ),
             },
         ]
