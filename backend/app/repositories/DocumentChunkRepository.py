@@ -13,6 +13,7 @@ from app.models.DocumentChunk import DocumentChunk
 logger = logging.getLogger(__name__)
 
 INDEX = "document_chunks"
+
 # Standard RRF constant; balances top-rank emphasis without needing score calibration.
 RRF_K = 60
 # Dedicated embedding model + BM25; keep channels balanced.
@@ -20,6 +21,7 @@ VECTOR_RRF_WEIGHT = 1.0
 LEXICAL_RRF_WEIGHT = 1.0
 # Pull a wide candidate pool, drop TOC noise, then return `limit`.
 RETRIEVAL_CANDIDATE_LIMIT = int(os.getenv("RETRIEVAL_CANDIDATE_LIMIT", "30"))
+MIN_CHUNK_WORDS = 12
 
 _QUESTION_STOPWORDS = frozenset(
     {
@@ -91,9 +93,6 @@ _ENTITY_PHRASE_RE = re.compile(
     r"\b([A-Z][A-Za-z0-9]+(?:\s+[A-Za-z][A-Za-z0-9]+){0,3})\b"
 )
 _TOC_DOT_LEADER_RE = re.compile(r"(?:\.\s*){4,}|\.{4,}")
-
-
-MIN_CHUNK_WORDS = 12
 _WORD_RE = re.compile(r"[A-Za-z0-9]+")
 
 
@@ -106,11 +105,13 @@ def _is_toc_like(text: str) -> bool:
     """Drop table-of-contents / dotted-leader pages that pollute hybrid recall."""
     if not text or not text.strip():
         return True
+
     sample = text[:4000]
     if len(_TOC_DOT_LEADER_RE.findall(sample)) >= 2:
         return True
     if sample.count(". .") >= 3:
         return True
+
     letters = sum(character.isalpha() for character in sample)
     periods = sample.count(".")
     if letters > 40 and periods >= 20 and periods / letters > 0.35:
@@ -160,12 +161,52 @@ class DocumentChunkRepository:
         are never compared directly.
         """
         fetch_size = max(RETRIEVAL_CANDIDATE_LIMIT, limit)
+        ranked_channels = self._search_channels(
+            tenant_id=tenant_id,
+            user_id=user_id,
+            query_vector=query_vector,
+            query=query,
+            size=fetch_size,
+        )
+        return self._fuse_and_filter(ranked_channels, limit=limit)
+
+    def soft_delete_by_document(
+        self,
+        tenant_id: uuid.UUID,
+        document_id: uuid.UUID,
+    ) -> int:
+        statement = (
+            update(DocumentChunk)
+            .where(
+                DocumentChunk.tenant_id == tenant_id,
+                DocumentChunk.document_id == document_id,
+                DocumentChunk.deleted_at.is_(None),
+            )
+            .values(deleted_at=datetime.now(timezone.utc))
+        )
+        result = self.db.execute(statement)
+        self.db.commit()
+        return result.rowcount or 0
+
+    def update(self, chunk: DocumentChunk) -> DocumentChunk:
+        self.db.commit()
+        self.db.refresh(chunk)
+        return chunk
+
+    def _search_channels(
+        self,
+        tenant_id: uuid.UUID,
+        user_id: uuid.UUID,
+        query_vector: list[float],
+        query: str | None,
+        size: int,
+    ) -> list[tuple[float, list[dict]]]:
         ranked_channels: list[tuple[float, list[dict]]] = []
 
         vector_result = opensearch_client.search(
             index=INDEX,
             body=self._prepare_for_vector_search(
-                tenant_id, user_id, query_vector, size=fetch_size
+                tenant_id, user_id, query_vector, size=size
             ),
         )
         ranked_channels.append(
@@ -176,13 +217,20 @@ class DocumentChunkRepository:
             exact_result = opensearch_client.search(
                 index=INDEX,
                 body=self._prepare_for_exact_search(
-                    tenant_id, user_id, query.strip(), size=fetch_size
+                    tenant_id, user_id, query.strip(), size=size
                 ),
             )
             ranked_channels.append(
                 (LEXICAL_RRF_WEIGHT, exact_result.get("hits", {}).get("hits", []))
             )
 
+        return ranked_channels
+
+    def _fuse_and_filter(
+        self,
+        ranked_channels: list[tuple[float, list[dict]]],
+        limit: int,
+    ) -> list[tuple[DocumentChunk, float]]:
         rrf_scores: dict[str, float] = {}
         hit_by_id: dict[str, dict] = {}
 
@@ -212,29 +260,6 @@ class DocumentChunkRepository:
             if len(ranked) >= limit:
                 break
         return ranked
-
-    def soft_delete_by_document(
-        self,
-        tenant_id: uuid.UUID,
-        document_id: uuid.UUID,
-    ) -> int:
-        statement = (
-            update(DocumentChunk)
-            .where(
-                DocumentChunk.tenant_id == tenant_id,
-                DocumentChunk.document_id == document_id,
-                DocumentChunk.deleted_at.is_(None),
-            )
-            .values(deleted_at=datetime.now(timezone.utc))
-        )
-        result = self.db.execute(statement)
-        self.db.commit()
-        return result.rowcount or 0
-
-    def update(self, chunk: DocumentChunk) -> DocumentChunk:
-        self.db.commit()
-        self.db.refresh(chunk)
-        return chunk
 
     @staticmethod
     def _acl_filters(tenant_id: uuid.UUID, user_id: uuid.UUID) -> list[dict]:

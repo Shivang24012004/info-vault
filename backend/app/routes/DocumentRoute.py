@@ -12,13 +12,13 @@ from app.helpers.PermissionEvaluator import (
     has_document_write_access,
 )
 from app.models.User import User
+from app.services.ChatService import ChatService
 from app.services.DocumentService import (
     DocumentService,
     DuplicateDocumentError,
     TenantNotFoundError,
 )
 from app.types.Document import DocumentCreate, DocumentResponse, DocumentUpdate, ChatQuery
-from app.models.Document import Document
 
 router = APIRouter(
     prefix="/documents",
@@ -55,7 +55,12 @@ async def query(
     db: Session = Depends(get_db),
 ):
     return StreamingResponse(
-        DocumentService(db).chat_response(tenant_id, query.query, query.conversation_id, current_user),
+        ChatService(db).chat_response(
+            tenant_id,
+            query.query,
+            query.conversation_id,
+            current_user,
+        ),
         media_type="application/x-ndjson",
         headers={
             "Cache-Control": "no-cache, no-transform",

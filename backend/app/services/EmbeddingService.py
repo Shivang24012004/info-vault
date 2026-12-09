@@ -12,18 +12,40 @@ import httpx
 EMBEDDING_DIMENSIONS = int(os.getenv("EMBEDDING_DIMENSIONS", "768"))
 LLAMA_SERVER_URL = os.getenv("LLAMA_SERVER_URL", "http://127.0.0.1:8080").rstrip("/")
 CHAT_SERVER_URL = os.getenv("CHAT_SERVER_URL", LLAMA_SERVER_URL).rstrip("/")
+
 # Dedicated embedding model (not a chat LLM). Qwen3-Embedding supports MRL 768.
 EMBEDDING_MODEL = os.getenv(
     "EMBEDDING_MODEL", "Qwen/Qwen3-Embedding-0.6B-GGUF:Q8_0"
 )
 CHAT_MODEL = os.getenv("CHAT_MODEL", "Qwen/Qwen3-1.7B-GGUF:Q8_0")
+
 QUERY_INSTRUCTION = (
     "Instruct: Given a question, retrieve passages from the document that "
     "answer the question"
 )
+
 EMBEDDING_ALLOW_FALLBACK = os.getenv(
     "EMBEDDING_ALLOW_FALLBACK", "false"
 ).strip().lower() in {"1", "true", "yes", "on"}
+
+QUERY_EXPANSION_SYSTEM_PROMPT = (
+    "You are an advanced semantic search query expansion engine "
+    "specialized in enterprise document retrieval (RAG). Your task "
+    "is to analyze the user's question and generate 3-4 high-quality, "
+    "semantically diverse search queries that maximize the probability "
+    "of retrieving relevant document chunks using embedding similarity. "
+    "Understand the user's intent, identify key concepts, entities, "
+    "terminology, relationships, synonyms, and alternative technical "
+    "terms. Approach the information requirement from different "
+    "perspectives. Preserve specific names, identifiers, dates, "
+    "numbers, and constraints. Avoid redundant queries, unsupported "
+    "assumptions, unrelated concepts, and simple rephrasing. If the "
+    "original query is already precise, generate fewer variations. "
+    'Return strictly valid JSON in this format: {"original_query": '
+    '"Original user question", "search_queries": ["Search query 1", '
+    '"Search query 2", "Search query 3"]}. Do not include '
+    "explanations, markdown, or additional text."
+)
 
 logger = logging.getLogger(__name__)
 
@@ -77,7 +99,31 @@ def _parse_json_content(content: str) -> Any:
     return json.loads(text)
 
 
+def _token_from_sse_line(line: str) -> str | None:
+    if not line:
+        return None
+
+    data = line[6:].strip() if line.startswith("data: ") else line.strip()
+    if not data or data == "[DONE]":
+        return None
+
+    try:
+        chunk = json.loads(data)
+    except json.JSONDecodeError:
+        return None
+
+    choices = chunk.get("choices") or []
+    if not choices:
+        return None
+
+    delta = choices[0].get("delta") or {}
+    content = delta.get("content")
+    return content if content else None
+
+
 class EmbeddingService:
+    """Talks to local embedding + chat servers (OpenAI-compatible HTTP APIs)."""
+
     def __init__(
         self,
         base_url: str | None = None,
@@ -99,6 +145,8 @@ class EmbeddingService:
             EMBEDDING_ALLOW_FALLBACK if allow_fallback is None else allow_fallback
         )
 
+    # ── Embeddings ──────────────────────────────────────────────────────────
+
     def embed_texts(self, texts: list[str]) -> list[list[float]]:
         if not texts:
             return []
@@ -110,13 +158,7 @@ class EmbeddingService:
             "dimensions": self.dimensions,
         }
         try:
-            with httpx.Client(timeout=self.timeout_seconds) as client:
-                response = client.post(
-                    f"{self.base_url}/v1/embeddings",
-                    json=payload,
-                )
-                response.raise_for_status()
-                body = response.json()
+            body = self._post_json(f"{self.base_url}/v1/embeddings", payload)
         except Exception as error:
             if not self.allow_fallback:
                 raise
@@ -154,60 +196,38 @@ class EmbeddingService:
         # documents are embedded as-is.
         return self.embed_text(f"{QUERY_INSTRUCTION}\nQuery: {query}")
 
+    # ── Query expansion ─────────────────────────────────────────────────────
+
     def get_possible_reasons(self, query: str) -> dict[str, Any]:
-        payload = {
-            "model": self.chat_model,
-            "messages": [
-                {
-                    "role": "system",
-                    "content": (
-                        "You are an advanced semantic search query expansion engine "
-                        "specialized in enterprise document retrieval (RAG). Your task "
-                        "is to analyze the user's question and generate 3-4 high-quality, "
-                        "semantically diverse search queries that maximize the probability "
-                        "of retrieving relevant document chunks using embedding similarity. "
-                        "Understand the user's intent, identify key concepts, entities, "
-                        "terminology, relationships, synonyms, and alternative technical "
-                        "terms. Approach the information requirement from different "
-                        "perspectives. Preserve specific names, identifiers, dates, "
-                        "numbers, and constraints. Avoid redundant queries, unsupported "
-                        "assumptions, unrelated concepts, and simple rephrasing. If the "
-                        "original query is already precise, generate fewer variations. "
-                        'Return strictly valid JSON in this format: {"original_query": '
-                        '"Original user question", "search_queries": ["Search query 1", '
-                        '"Search query 2", "Search query 3"]}. Do not include '
-                        "explanations, markdown, or additional text."
-                    ),
-                },
-                {
-                    "role": "user",
-                    "content": query,
-                },
+        """Expand a user question into alternate search queries for RAG recall."""
+        payload = self._chat_payload(
+            messages=[
+                {"role": "system", "content": QUERY_EXPANSION_SYSTEM_PROMPT},
+                {"role": "user", "content": query},
             ],
-            "temperature": 0.7,
-            "max_tokens": 1024,
-            "stream": False,
-        }
+            temperature=0.7,
+            max_tokens=1024,
+            stream=False,
+        )
 
         try:
-            with httpx.Client(timeout=self.timeout_seconds) as client:
-                response = client.post(
-                    f"{self.chat_base_url}/v1/chat/completions",
-                    json=payload,
-                )
-                response.raise_for_status()
-                body = response.json()
-                content = body["choices"][0]["message"]["content"]
-                parsed = _parse_json_content(content)
-                if isinstance(parsed, dict):
-                    return parsed
-                raise ValueError("Query expansion response was not a JSON object")
+            body = self._post_json(
+                f"{self.chat_base_url}/v1/chat/completions",
+                payload,
+            )
+            content = body["choices"][0]["message"]["content"]
+            parsed = _parse_json_content(content)
+            if isinstance(parsed, dict):
+                return parsed
+            raise ValueError("Query expansion response was not a JSON object")
         except Exception as error:
             logger.error("Query expansion unavailable (%s)", error)
             return {
                 "original_query": query,
                 "search_queries": [query],
             }
+
+    # ── Chat completions ────────────────────────────────────────────────────
 
     def stream_chat_completion(
         self,
@@ -216,13 +236,12 @@ class EmbeddingService:
         temperature: float = 0.2,
         max_tokens: int = 1024,
     ) -> Iterator[str]:
-        payload = {
-            "model": self.chat_model,
-            "messages": messages,
-            "temperature": temperature,
-            "max_tokens": max_tokens,
-            "stream": True,
-        }
+        payload = self._chat_payload(
+            messages=messages,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            stream=True,
+        )
         with httpx.Client(timeout=self.timeout_seconds) as client:
             with client.stream(
                 "POST",
@@ -231,7 +250,7 @@ class EmbeddingService:
             ) as response:
                 response.raise_for_status()
                 for line in response.iter_lines():
-                    token = self._token_from_sse_line(line)
+                    token = _token_from_sse_line(line)
                     if token is not None:
                         yield token
 
@@ -242,13 +261,12 @@ class EmbeddingService:
         temperature: float = 0.2,
         max_tokens: int = 1024,
     ) -> AsyncIterator[str]:
-        payload = {
-            "model": self.chat_model,
-            "messages": messages,
-            "temperature": temperature,
-            "max_tokens": max_tokens,
-            "stream": True,
-        }
+        payload = self._chat_payload(
+            messages=messages,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            stream=True,
+        )
         timeout = httpx.Timeout(self.timeout_seconds, read=self.timeout_seconds)
         async with httpx.AsyncClient(timeout=timeout) as client:
             async with client.stream(
@@ -258,27 +276,28 @@ class EmbeddingService:
             ) as response:
                 response.raise_for_status()
                 async for line in response.aiter_lines():
-                    token = self._token_from_sse_line(line)
+                    token = _token_from_sse_line(line)
                     if token is not None:
                         yield token
 
-    @staticmethod
-    def _token_from_sse_line(line: str) -> str | None:
-        if not line:
-            return None
-        if line.startswith("data: "):
-            data = line[6:].strip()
-        else:
-            data = line.strip()
-        if not data or data == "[DONE]":
-            return None
-        try:
-            chunk = json.loads(data)
-        except json.JSONDecodeError:
-            return None
-        choices = chunk.get("choices") or []
-        if not choices:
-            return None
-        delta = choices[0].get("delta") or {}
-        content = delta.get("content")
-        return content if content else None
+    def _chat_payload(
+        self,
+        *,
+        messages: list[dict[str, str]],
+        temperature: float,
+        max_tokens: int,
+        stream: bool,
+    ) -> dict[str, Any]:
+        return {
+            "model": self.chat_model,
+            "messages": messages,
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+            "stream": stream,
+        }
+
+    def _post_json(self, url: str, payload: dict[str, Any]) -> dict[str, Any]:
+        with httpx.Client(timeout=self.timeout_seconds) as client:
+            response = client.post(url, json=payload)
+            response.raise_for_status()
+            return response.json()
