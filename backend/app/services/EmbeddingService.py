@@ -88,17 +88,6 @@ def _coerce_embedding(vector: Sequence[float], dimensions: int) -> list[float]:
         "Serve a dedicated embedding model (e.g. Qwen3-Embedding) and reindex."
     )
 
-
-def _fallback_embedding(text: str, dimensions: int) -> list[float]:
-    """Deterministic local embedding used only when fallback is enabled."""
-    digest = hashlib.sha256(text.encode("utf-8")).digest()
-    values: list[float] = []
-    while len(values) < dimensions:
-        digest = hashlib.sha256(digest).digest()
-        values.extend((byte / 255.0) * 2 - 1 for byte in digest)
-    return _l2_normalize(values[:dimensions])
-
-
 def _parse_json_content(content: str) -> Any:
     text = (content or "").strip()
     match = _JSON_FENCE_RE.match(text)
@@ -174,9 +163,7 @@ class EmbeddingService:
                 "Embedding server unavailable (%s); using deterministic local fallback",
                 error,
             )
-            return [
-                _fallback_embedding(text, self.dimensions) for text in texts
-            ]
+            return []
 
         items = body.get("data") or []
         items = sorted(items, key=lambda item: item.get("index", 0))
