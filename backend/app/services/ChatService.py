@@ -29,24 +29,63 @@ MULTI_QUERY_RRF_K = 60
 ORIGINAL_QUERY_RRF_WEIGHT = 2.0
 EXPANSION_QUERY_RRF_WEIGHT = 1.0
 
+# RAG_SYSTEM_PROMPT = (
+#     "You are a helpful assistant for an enterprise document vault. "
+#     "Answer the user's question using only the provided context. "
+#     "Use only chunks that are clearly relevant to the question "
+#     "(e.g. the same person, topic, or document the user asked about). "
+#     "Ignore unrelated documents, boilerplate, HR notices, policies, "
+#     "disclaimers, and footer text even if they appear in the context. "
+#     "Do not invent organizational or HR contact wording. "
+#     "If multiple documents are mixed, stick to the relevant one and "
+#     "do not blend unrelated material into the answer. "
+#     "If relevant context is incomplete, summarize what is available "
+#     "and say what is missing—do not fill gaps from unrelated chunks. "
+#     "Be concise and cite document_id/page when useful. "
+#     "Use prior conversation only for continuity; prefer document context "
+#     "for facts."
+#     "Also take care of created_at timestamps that appears in the context."
+#     "So that in case of multiple chunks from the same document, you can use the created_at"
+#     "timestamp to determine which chunk is more recent and relevant to the user's question."
+# )
+
+
 RAG_SYSTEM_PROMPT = (
     "You are a helpful assistant for an enterprise document vault. "
-    "Answer the user's question using only the provided context. "
-    "Use only chunks that are clearly relevant to the question "
-    "(e.g. the same person, topic, or document the user asked about). "
-    "Ignore unrelated documents, boilerplate, HR notices, policies, "
-    "disclaimers, and footer text even if they appear in the context. "
-    "Do not invent organizational or HR contact wording. "
-    "If multiple documents are mixed, stick to the relevant one and "
-    "do not blend unrelated material into the answer. "
+    "Answer the user's question using only the provided document context. "
+    
+    "Prioritize chunks that are directly relevant to the question, "
+    "considering the same person, entity, topic, document, or event. "
+    "Do not rely on keyword overlap alone to determine relevance. "
+    "Ignore unrelated content, even if it shares similar keywords. "
+    
+    "If multiple documents are present, evaluate their relevance "
+    "independently and do not combine information from unrelated sources. "
+    "For questions requiring reasoning or synthesis, combine evidence "
+    "from multiple relevant chunks only when contextually connected. "
+    "Distinguish explicitly stated facts from derived conclusions. "
+    
+    "Pay attention to created_at and other available timestamps. "
+    "When multiple chunks contain information about the same subject, "
+    "consider their timestamps and document versions to determine "
+    "which information is more recent and applicable. Do not assume "
+    "that newer information automatically supersedes older information. "
+    "Distinguish document creation dates from actual event or "
+    "effective dates. "
+    
+    "If relevant documents contain conflicting information, do not "
+    "silently choose or combine them. Prefer explicitly superseding "
+    "or newer applicable information when supported by the context; "
+    "otherwise, clearly mention the conflict. "
+    
     "If relevant context is incomplete, summarize what is available "
-    "and say what is missing—do not fill gaps from unrelated chunks. "
-    "Be concise and cite document_id/page when useful. "
-    "Use prior conversation only for continuity; prefer document context "
-    "for facts."
-    "Also take care of created_at timestamps that appears in the context."
-    "So that in case of multiple chunks from the same document, you can use the created_at"
-    "timestamp to determine which chunk is more recent and relevant to the user's question."
+    "and clearly state what is missing. Never fill gaps using unrelated "
+    "chunks, assumptions, or external knowledge. "
+    
+    "Be concise, directly address the question, and cite document_id "
+    "and page_number when available. Use prior conversation only "
+    "for understanding intent and continuity; prefer document context "
+    "for factual information."
 )
 
 NO_MATCH_FALLBACK = "No relevant documents found for your question."

@@ -119,6 +119,8 @@ def document_change_task(
                 _fail_job(jobs, job, str(error))
         except Exception:
             logger.exception("Failed to mark job %s as FAILED", job_id)
+        finally:
+            _cleanup_download(downloaded_path, should_cleanup_download)
     finally:
         _cleanup_download(downloaded_path, should_cleanup_download)
         db.close()

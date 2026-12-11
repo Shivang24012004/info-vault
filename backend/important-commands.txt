@@ -32,10 +32,18 @@ docker run -d \
 
 llama.cpp :
 
+# Chat / query expansion (CHAT_SERVER_URL → :8080)
 llama-server \
   --model /Users/shivangmewada24/models/Qwen3-1.7B-Q8_0.gguf \
   --host 0.0.0.0 \
   --port 8080 \
-  -c 16384 \
+  -c 16384
+
+# Embeddings (LLAMA_SERVER_URL → :8081) — dedicated embed model, not chat
+llama-server \
+  -hf Qwen/Qwen3-Embedding-0.6B-GGUF:Q8_0 \
+  --host 0.0.0.0 \
+  --port 8081 \
+  -c 8192 \
   --embedding \
   --pooling last
