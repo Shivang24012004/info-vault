@@ -24,6 +24,12 @@ interface DisplayMessage {
   message: string;
   sequence_number: number;
   pending?: boolean;
+  references?: Reference[];
+}
+
+interface Reference {
+  document_id: string;
+  page_number: number;
 }
 
 @Component({
@@ -141,6 +147,27 @@ export class ConversationChatContainer implements OnInit, OnDestroy {
   private onStreamEvent(systemTempId: string, event: QueryStreamEvent): void {
     if (event.type === 'status' && typeof event['stage'] === 'string') {
       this.statusLabel.set(this.formatStage(event['stage']));
+      return;
+    }
+    if (event.type === 'matches' && Array.isArray(event.chunks)) {
+      const seen = new Set<string>();
+      const references: Reference[] = [];
+      for (const chunk of event.chunks) {
+        if (seen.has(chunk['document_id'])) {
+          continue;
+        }
+        seen.add(chunk['document_id']);
+        references.push({
+          document_id: chunk['document_id'],
+          page_number: chunk['page_number'],
+        });
+      }
+
+      this.messages.update((current) =>
+        current.map((item) =>
+          item.id === systemTempId ? { ...item, references } : item,
+        ),
+      );
       return;
     }
     if (event.type === 'token' && typeof event['content'] === 'string') {
