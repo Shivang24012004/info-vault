@@ -3,7 +3,9 @@ import os
 import re
 import uuid
 from datetime import datetime, timezone
+from functools import lru_cache
 
+import spacy
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
@@ -22,78 +24,29 @@ LEXICAL_RRF_WEIGHT = 1.0
 # Pull a wide candidate pool, drop TOC noise, then return `limit`.
 RETRIEVAL_CANDIDATE_LIMIT = int(os.getenv("RETRIEVAL_CANDIDATE_LIMIT", "30"))
 MIN_CHUNK_WORDS = 12
-
-_QUESTION_STOPWORDS = frozenset(
-    {
-        "a",
-        "an",
-        "the",
-        "and",
-        "or",
-        "but",
-        "if",
-        "in",
-        "on",
-        "at",
-        "to",
-        "for",
-        "of",
-        "as",
-        "by",
-        "with",
-        "from",
-        "is",
-        "are",
-        "was",
-        "were",
-        "be",
-        "been",
-        "being",
-        "do",
-        "does",
-        "did",
-        "which",
-        "what",
-        "who",
-        "whom",
-        "whose",
-        "when",
-        "where",
-        "why",
-        "how",
-        "can",
-        "could",
-        "would",
-        "should",
-        "may",
-        "might",
-        "will",
-        "shall",
-        "please",
-        "list",
-        "tell",
-        "give",
-        "show",
-        "find",
-        "me",
-        "my",
-        "your",
-        "our",
-        "their",
-        "this",
-        "that",
-        "these",
-        "those",
-        "it",
-        "its",
-    }
+# Query-command verbs that dilute BM25 boosts even when spaCy keeps them as VERB.
+_QUERY_INTENT_LEMMAS = frozenset(
+    {"please", "list", "tell", "give", "show", "find", "explain", "describe"}
 )
+_CONTENT_POS = frozenset({"NOUN", "PROPN", "VERB", "ADJ", "NUM"})
 
 _ENTITY_PHRASE_RE = re.compile(
     r"\b([A-Z][A-Za-z0-9]+(?:\s+[A-Za-z][A-Za-z0-9]+){0,3})\b"
 )
 _TOC_DOT_LEADER_RE = re.compile(r"(?:\.\s*){4,}|\.{4,}")
 _WORD_RE = re.compile(r"[A-Za-z0-9]+")
+
+
+@lru_cache(maxsize=1)
+def _get_nlp():
+    """Lazy-load spaCy so import fails only when retrieval actually needs NLP."""
+    try:
+        return spacy.load("en_core_web_sm")
+    except OSError as error:
+        raise RuntimeError(
+            "spaCy model 'en_core_web_sm' is not installed. "
+            "Run: python -m spacy download en_core_web_sm"
+        ) from error
 
 
 def _is_low_content(text: str) -> bool:
@@ -271,6 +224,7 @@ class DocumentChunkRepository:
     @staticmethod
     def _significant_phrases(query: str) -> list[str]:
         """Entity-like phrases used to boost lexical precision (quoted + CapWord spans)."""
+        nlp = _get_nlp()
         phrases: list[str] = []
         phrases.extend(re.findall(r'"([^"]+)"', query))
         for match in _ENTITY_PHRASE_RE.finditer(query):
@@ -278,7 +232,8 @@ class DocumentChunkRepository:
             words = phrase.split()
             if not words:
                 continue
-            if words[0].casefold() in _QUESTION_STOPWORDS:
+            first = nlp(words[0])[0]
+            if first.is_stop or first.lemma_.lower() in _QUERY_INTENT_LEMMAS:
                 continue
             if len(words) == 1 and len(words[0]) < 4:
                 continue
@@ -302,11 +257,7 @@ class DocumentChunkRepository:
         size: int = 5,
     ) -> dict:
         phrases = self._significant_phrases(query)
-        content_terms = [
-            token
-            for token in re.findall(r"[A-Za-z0-9]+", query)
-            if token.casefold() not in _QUESTION_STOPWORDS
-        ]
+        content_terms = self._list_important_tokens(query)
 
         should: list[dict] = []
         for phrase in phrases:
@@ -404,3 +355,19 @@ class DocumentChunkRepository:
         )
         chunk.created_at = created_at
         return chunk
+
+    @staticmethod
+    def _list_important_tokens(query: str) -> list[str]:
+        """Content lemmas for lexical boosts (spaCy stopwords + POS filter)."""
+        important_keys: list[str] = []
+        for token in _get_nlp()(query):
+            if token.is_stop or token.is_punct or token.is_space:
+                continue
+            lemma = token.lemma_.lower()
+            if lemma in _QUERY_INTENT_LEMMAS:
+                continue
+            if token.pos_ not in _CONTENT_POS:
+                continue
+            important_keys.append(lemma)
+
+        return list(dict.fromkeys(important_keys))
