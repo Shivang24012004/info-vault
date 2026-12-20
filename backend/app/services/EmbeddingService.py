@@ -200,7 +200,7 @@ class EmbeddingService:
                 {"role": "system", "content": QUERY_EXPANSION_SYSTEM_PROMPT},
                 {"role": "user", "content": query},
             ],
-            temperature=0.7,
+            temperature=0.3,
             max_tokens=1024,
             stream=False,
         )

@@ -16,11 +16,6 @@ logger = logging.getLogger(__name__)
 
 INDEX = "document_chunks"
 
-# Standard RRF constant; balances top-rank emphasis without needing score calibration.
-RRF_K = 60
-# Dedicated embedding model + BM25; keep channels balanced.
-VECTOR_RRF_WEIGHT = 1.0
-LEXICAL_RRF_WEIGHT = 1.0
 # Pull a wide candidate pool, drop TOC noise, then return `limit`.
 RETRIEVAL_CANDIDATE_LIMIT = int(os.getenv("RETRIEVAL_CANDIDATE_LIMIT", "30"))
 MIN_CHUNK_WORDS = 12
@@ -107,21 +102,21 @@ class DocumentChunkRepository:
         query: str | None = None,
         limit: int = 8,
     ) -> list[tuple[DocumentChunk, float]]:
-        """Hybrid ACL-scoped retrieval via knn + lexical search, fused with RRF.
+        """Hybrid ACL-scoped retrieval via knn + lexical search.
 
         Returns (chunk, distance) with lower distance = better match. Distance is
-        derived from reciprocal-rank fusion so knn cosine scores and BM25 scores
-        are never compared directly.
+        the merged candidate rank so knn cosine scores and BM25 scores are never
+        compared directly. Final ordering is left to a later reranker.
         """
         fetch_size = max(RETRIEVAL_CANDIDATE_LIMIT, limit)
-        ranked_channels = self._search_channels(
+        channels = self._search_channels(
             tenant_id=tenant_id,
             user_id=user_id,
             query_vector=query_vector,
             query=query,
             size=fetch_size,
         )
-        return self._fuse_and_filter(ranked_channels, limit=limit)
+        return self._merge_and_filter(channels, limit=limit)
 
     def soft_delete_by_document(
         self,
@@ -153,8 +148,8 @@ class DocumentChunkRepository:
         query_vector: list[float],
         query: str | None,
         size: int,
-    ) -> list[tuple[float, list[dict]]]:
-        ranked_channels: list[tuple[float, list[dict]]] = []
+    ) -> list[list[dict]]:
+        channels: list[list[dict]] = []
 
         vector_result = opensearch_client.search(
             index=INDEX,
@@ -162,9 +157,7 @@ class DocumentChunkRepository:
                 tenant_id, user_id, query_vector, size=size
             ),
         )
-        ranked_channels.append(
-            (VECTOR_RRF_WEIGHT, vector_result.get("hits", {}).get("hits", []))
-        )
+        channels.append(vector_result.get("hits", {}).get("hits", []))
 
         if query and query.strip():
             exact_result = opensearch_client.search(
@@ -173,43 +166,38 @@ class DocumentChunkRepository:
                     tenant_id, user_id, query.strip(), size=size
                 ),
             )
-            ranked_channels.append(
-                (LEXICAL_RRF_WEIGHT, exact_result.get("hits", {}).get("hits", []))
-            )
+            channels.append(exact_result.get("hits", {}).get("hits", []))
 
-        return ranked_channels
+        return channels
 
-    def _fuse_and_filter(
+    def _merge_and_filter(
         self,
-        ranked_channels: list[tuple[float, list[dict]]],
+        channels: list[list[dict]],
         limit: int,
     ) -> list[tuple[DocumentChunk, float]]:
-        rrf_scores: dict[str, float] = {}
-        hit_by_id: dict[str, dict] = {}
+        """Union unique hits by round-robin rank across knn and lexical lists."""
+        ordered_hits: list[dict] = []
+        seen: set[str] = set()
+        max_len = max((len(hits) for hits in channels), default=0)
 
-        for weight, hits in ranked_channels:
-            for rank, hit in enumerate(hits, start=1):
+        for rank in range(max_len):
+            for hits in channels:
+                if rank >= len(hits):
+                    continue
+                hit = hits[rank]
                 source = hit.get("_source") or {}
                 doc_id = str(hit.get("_id") or source.get("chunk_id") or "")
-                if not doc_id:
+                if not doc_id or doc_id in seen:
                     continue
-                rrf_scores[doc_id] = rrf_scores.get(doc_id, 0.0) + weight / (
-                    RRF_K + rank
-                )
-                hit_by_id.setdefault(doc_id, hit)
-
-        if not rrf_scores:
-            return []
+                seen.add(doc_id)
+                ordered_hits.append(hit)
 
         ranked: list[tuple[DocumentChunk, float]] = []
-        for doc_id, rrf_score in sorted(
-            rrf_scores.items(), key=lambda item: item[1], reverse=True
-        ):
-            chunk = self._chunk_from_hit(hit_by_id[doc_id])
+        for hit in ordered_hits:
+            chunk = self._chunk_from_hit(hit)
             if chunk is None or _is_low_content(chunk.text) or _is_toc_like(chunk.text):
                 continue
-            # Invert RRF so callers that treat lower-as-better keep working.
-            ranked.append((chunk, 1.0 / rrf_score))
+            ranked.append((chunk, float(len(ranked) + 1)))
             if len(ranked) >= limit:
                 break
         return ranked

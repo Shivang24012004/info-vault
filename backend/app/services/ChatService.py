@@ -14,20 +14,15 @@ from app.repositories.ConversationRepository import ConversationRepository
 from app.repositories.DocumentChunkRepository import DocumentChunkRepository
 from app.repositories.TenantRepository import TenantRepository
 from app.services.EmbeddingService import EmbeddingService
+from app.services.RerankerService import RerankerService
 
 logger = logging.getLogger(__name__)
 
-# Wide per-query candidate pool; final context kept small after multi-query RRF.
-TOP_CHUNK_LIMIT = 8
-PER_QUERY_LIMIT = 30
+# Wide per-query candidate pool; final context kept small until a reranker is added.
+TOP_CHUNK_LIMIT = 20
+PER_QUERY_LIMIT = 45
 MAX_HISTORY_CHARS = 800
 MAX_CONTEXT_CHARS = 6000
-
-# Reciprocal-rank fusion across expanded queries. Original query is weighted
-# higher so paraphrase noise cannot dominate the final context set.
-MULTI_QUERY_RRF_K = 60
-ORIGINAL_QUERY_RRF_WEIGHT = 2.0
-EXPANSION_QUERY_RRF_WEIGHT = 1.0
 
 # RAG_SYSTEM_PROMPT = (
 #     "You are a helpful assistant for an enterprise document vault. "
@@ -109,6 +104,7 @@ class ChatService:
         self.tenants = TenantRepository(db)
         self.chunks = DocumentChunkRepository(db)
         self.embeddings = EmbeddingService()
+        self.rerankers = RerankerService()
 
     def create_chat(
         self,
@@ -204,11 +200,19 @@ class ChatService:
             }
         )
 
-        top_chunks = await self._retrieve_top_chunks(
+        top_chunks = await self._retrieve_candidate_chunks(
             tenant_id=tenant_id,
             user_id=current_user.id,
             search_queries=search_queries,
         )
+
+        top_chunks = await asyncio.to_thread(
+            self.rerankers.rerank,
+            query,
+            top_chunks,
+        )
+        top_chunks = top_chunks[:TOP_CHUNK_LIMIT]
+
         yield self._ndjson(
             {
                 "type": "matches",
@@ -286,21 +290,21 @@ class ChatService:
             raw_queries.extend(expansion.get("search_queries") or [])
         return self._dedupe_queries(raw_queries)
 
-    async def _retrieve_top_chunks(
+    async def _retrieve_candidate_chunks(
         self,
         tenant_id: uuid.UUID,
         user_id: uuid.UUID,
         search_queries: list[str],
     ) -> list[tuple[DocumentChunk, float]]:
-        """Fuse expansion result lists with weighted multi-query RRF.
+        """Collect unique chunks from the original query, then expansions.
 
-        Do not min() per-query distances: those scores are only ranked within a
-        single query's candidate set.
+        Distances are first-seen ranks. A later reranker should reorder this pool
+        before the top context chunks are kept.
         """
-        rrf_scores: dict[uuid.UUID, float] = {}
-        chunk_by_id: dict[uuid.UUID, DocumentChunk] = {}
+        candidates: list[tuple[DocumentChunk, float]] = []
+        seen: set[uuid.UUID] = set()
 
-        for index, search_query in enumerate(search_queries):
+        for search_query in search_queries:
             try:
                 query_vector = await asyncio.to_thread(
                     self.embeddings.embed_query,
@@ -322,25 +326,13 @@ class ChatService:
                 search_query,
                 PER_QUERY_LIMIT,
             )
-            query_weight = (
-                ORIGINAL_QUERY_RRF_WEIGHT
-                if index == 0
-                else EXPANSION_QUERY_RRF_WEIGHT
-            )
-            for rank, (chunk, _distance) in enumerate(matches, start=1):
-                rrf_scores[chunk.id] = rrf_scores.get(chunk.id, 0.0) + (
-                    query_weight / (MULTI_QUERY_RRF_K + rank)
-                )
-                chunk_by_id[chunk.id] = chunk
+            for chunk, _distance in matches:
+                if chunk.id in seen:
+                    continue
+                seen.add(chunk.id)
+                candidates.append((chunk, float(len(candidates) + 1)))
 
-        return [
-            (chunk_by_id[chunk_id], 1.0 / score)
-            for chunk_id, score in sorted(
-                rrf_scores.items(),
-                key=lambda item: item[1],
-                reverse=True,
-            )[:TOP_CHUNK_LIMIT]
-        ]
+        return candidates
 
     def _build_rag_messages(
         self,

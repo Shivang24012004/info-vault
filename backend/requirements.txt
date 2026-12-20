@@ -16,3 +16,4 @@ transformers
 docling-core[chunking]
 opensearch-py
 spacy>=3.7.0,<4
+FlagEmbedding
